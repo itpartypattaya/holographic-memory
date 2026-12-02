@@ -312,7 +312,10 @@ def test_as_of_on_the_merge_day_is_not_crowded_out_by_the_merged_copies(store, c
     """The merge-day cut applies before ranking: 105 higher-trust copies of a lower-trust keep, merged today, take no
     place in the candidate pool of a search as of today (limit=1 was empty)."""
     keep = _add(store, "Alice Smith lives in Paris", valid_from="2026-01-01")
-    copies = [_add(store, f"Alice Smith lives in Paris, note {n} zorblat", valid_from="2026-01-01") for n in range(105)]
+    # A letter tag, not a number, keeps the 105 texts apart: since 0.12.0 a copy whose number the keep does not say is
+    # not a copy (merge refuses it, test_merge_guard.py), and this test is about the as_of cut, not about details.
+    tags = [f"q{chr(97 + n // 26)}{chr(97 + n % 26)}x" for n in range(105)]
+    copies = [_add(store, f"Alice Smith lives in Paris, note {tag} zorblat", valid_from="2026-01-01") for tag in tags]
     conn = sqlite3.connect(store.db_path)
     conn.execute(f"UPDATE facts SET trust_score = 0.9 WHERE fact_id IN ({','.join('?' * len(copies))})", copies)
     conn.execute("UPDATE facts SET trust_score = 0.4 WHERE fact_id = ?", (keep,))
@@ -824,7 +827,7 @@ def test_the_write_check_points_a_near_duplicate_at_the_keep(memory):
 
 def test_add_with_a_similar_fact_points_to_merge(memory):
     """A new fact that says what a stored one says (a retelling) is what memory_merge is for: the answer that lists
-    the similar fact names it, with the new fact as the one to merge."""
+    the similar fact names it (keeping the one that says more: 0.12.0 refuses a merge that drops a detail)."""
     old = _tool_add(memory, KEEP_TEXT, origin="said")
     result = memory.call("memory_add", content=KEEP_TEXT + " museum", origin="said")[0]
     assert result["similar"][0]["fact_id"] == old, result

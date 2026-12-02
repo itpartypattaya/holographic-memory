@@ -120,6 +120,11 @@ SCHEMAS = [
                   "description": "The facts that become part of fact_id."},
          "keywords": {**_KEYWORDS, "description": "The keywords fact_id keeps (without: its own and theirs, its own "
                                                   "first)."},
+         "accept_loss": {"type": "boolean",
+                         "description": "Optional: true merges although a copy says a number, date, version, host, "
+                                        "path or address fact_id does not, or differs from it in a negation (refused "
+                                        "without it). Only when the person said to merge anyway, or fact_id already "
+                                        "says it in other words; the answer lists what was dropped."},
          "expect": _EXPECT},
          "required": ["fact_id", "from"]}},
     {"name": "memory_update", "description": "Give a fact keywords (words a person might ask with that its text does "
@@ -230,6 +235,24 @@ def dropped_keywords(value) -> list[str]:
             seen.add(word.casefold())
             out.append(word)
     return out
+
+
+def _details_lost(keep: int, losses: list[dict]) -> str:
+    """The refusal of a merge that would drop a detail a copy says (DetailsLost): what each copy would lose, and the
+    ways out."""
+    parts = []
+    for loss in losses:
+        said = []
+        if loss["details"]:
+            said.append(f"says {', '.join(f'«{d}»' for d in loss['details'])}, which #{keep} does not")
+        if loss["negation"]:
+            said.append(f"differs from #{keep} in a negation (one of them says not or without)")
+        parts.append(f"#{loss['fact_id']} " + " and ".join(said))
+    return ("Not merged: " + "; ".join(parts) + f". A merge keeps the text of #{keep} only, so this would drop what "
+            f"is true now. If #{keep} already says it in other words or digits, or the person said to merge anyway, "
+            f"merge again with accept_loss: true. If the detail should stay, memory_correct #{keep} so its text says "
+            "it too, then merge. If a copy is an older state or another claim, it is not a copy: memory_change or "
+            "memory_end the fact that no longer holds instead. Nothing was changed.")
 
 
 def _with_dropped(result: dict, value) -> dict:
@@ -458,8 +481,9 @@ class Tools:
                                   "and memory_change {fact_id: <old id>, content} instead (one history); if the old "
                                   "one was wrong, memory_correct it; if both hold, keep both.")
                 if check.get("similar"):  # a retelling is what merge is for (review 2026-10-31)
-                    result["hint"] += (f" If it says the same as a similar one: memory_merge {{fact_id: <that id>, "
-                                       f"from: [{fact_id}]}} keeps one fact.")
+                    result["hint"] += (" If it says the same as a similar one: memory_merge {fact_id: <the one that "
+                                       "says more>, from: [<the other>]} keeps one fact (a merge that would drop a "
+                                       "number, name or address only the other says is refused).")
         if not created:
             return self._unlinked(_unkept(result, a.get("keywords"), store.fact_tags(fact_id)), a)
         return self._unlinked(_with_dropped(result, a.get("keywords")), a)
@@ -566,7 +590,13 @@ class Tools:
             joined_from[0] = candidates
             return join_tags(user_tags, kept) if candidates else None
 
-        result = dict(self.store.merge_facts(keep, ids, tags=joined, expect=expect))
+        from .engine.history import DetailsLost
+
+        try:
+            result = dict(self.store.merge_facts(keep, ids, tags=joined, expect=expect,
+                                                 accept_loss=a.get("accept_loss") is True))
+        except DetailsLost as exc:  # a merge keeps keep's text, so the copy's own detail would leave the present
+            raise Refusal(_details_lost(keep, exc.losses)) from None
         for gone in (keep, *result.get("merged", ())):
             self.retriever.drop_cached(gone)
         result["keywords"] = kept
@@ -574,6 +604,9 @@ class Tools:
         result["hint"] = (f"The merged facts are kept under #{keep}: memory_history {{fact_id: {keep}}} shows their "
                           "versions and sources, and their text is not added as a new fact again."
                           if result.get("merged") else f"These facts were part of #{keep} already; nothing changed.")
+        if result.get("dropped"):  # accept_loss: say what left the present, so it can be reported
+            result["hint"] += (" 'dropped' lists what the copies said and the kept fact does not: it is no longer "
+                               f"current, only in history. Tell the person; memory_correct #{keep} if any of it holds.")
         return result
 
     def memory_update(self, a: dict) -> dict:
