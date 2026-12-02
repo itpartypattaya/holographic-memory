@@ -284,8 +284,7 @@ def test_a_traditional_negation_character_counts(store):
     ("Running version 2.15", "Running version 2"),
     ("Андрей родился 09.05.1990", "Андрей родился 9 мая"),  # the day is the date's first number
     ("Отпуск 21–23 мая", "Отпуск 21-23 мая"),  # an en dash and a hyphen are the same range
-    ("Limit is 90 km per hour", "Limit is 90 km/h"),  # a unit with a slash is no path
-    ("Ok, and/or later", "Later, and/or ok"),
+    ("Ok, and/or later", "Later, and/or ok"),  # a word with "/" both sides say
     ("Мерж в 9:00", "Мерж в ９:００"),  # the same time in full-width digits
 ])
 def test_review_honest_merges_still_go_through(store, keep_text, copy_text):
@@ -357,3 +356,25 @@ def test_a_stale_expect_is_answered_before_a_lost_detail(memory):
     seen = _store(memory)._current_version(keep)["version_id"] - 1
     answer, is_error = memory.call("memory_merge", fact_id=keep, **{"from": [copy]}, expect={str(keep): seen})
     assert is_error and "changed_since" in answer, answer
+
+
+# === 0.12.1: a relative path with one "/" is a path again (Codex bot on hermes-plugin-holographic#171) =============
+
+
+@pytest.mark.parametrize("keep_text, copy_text, lost", [
+    ("The dataset is data/test", "The dataset is data/train", "data/train"),
+    ("Code lives in src/lib", "Code lives in src/app", "src/app"),
+])
+def test_a_relative_path_only_the_copy_says_stops_the_merge(store, keep_text, copy_text, lost):
+    assert lost in _lost(store, keep_text, copy_text)[0]["details"]
+
+
+def test_a_unit_with_a_slash_is_refused_and_accept_loss_merges_it(store):
+    """Known limit, intended direction: "km/h" cannot be told from a path like "src/app", so it is a refusal (never a
+    silent loss of a path); the kept fact says it in other words, so the agent merges with accept_loss."""
+    keep, copy = _add(store, "Limit is 90 km per hour"), _add(store, "Limit is 90 km/h")
+    from holomem.engine.history import DetailsLost
+
+    with pytest.raises(DetailsLost):
+        store.merge_facts(keep, [copy])
+    assert store.merge_facts(keep, [copy], accept_loss=True)["dropped"][0]["details"] == ["km/h"]
