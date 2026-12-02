@@ -46,7 +46,9 @@ def add(mcp, content: str, **extra) -> int:
 
 
 def test_merge_keeps_one_fact_and_both_histories(mcp):
-    keep = add(mcp, "The bakery on Third Street opens at seven", keywords=["breakfast"])
+    # "at 7", not "at seven": since 0.12.0 a copy's "7" the kept fact does not say in digits stops the merge
+    # (numbers written as words are not read: test_merge_guard.py); this test is about the merge, not details.
+    keep = add(mcp, "The bakery on Third Street opens at 7", keywords=["breakfast"])
     copy = add(mcp, "Third Street's bakery starts selling bread at 7 am", keywords=["pastry"])
     merged, is_error = mcp.call("memory_merge", fact_id=keep, **{"from": [copy]})
     assert not is_error and merged["merged"] == [copy]

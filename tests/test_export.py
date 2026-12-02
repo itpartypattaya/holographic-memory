@@ -89,7 +89,9 @@ def test_a_fact_is_exported_with_trust_category_names_and_source(home, project):
 def test_a_merged_fact_is_listed_under_the_fact_it_became_part_of(home):
     client = Client(home).start()
     try:
-        keep, _ = client.call("memory_add", content="The bakery on Third Street opens at seven", origin="said")
+        # "at 7", not "at seven": since 0.12.0 a copy's "7" the kept fact does not say in digits stops the merge
+        # (numbers written as words are not read: test_merge_guard.py); this test is about the merge, not details.
+        keep, _ = client.call("memory_add", content="The bakery on Third Street opens at 7", origin="said")
         copy, _ = client.call("memory_add", content="Third Street's bakery starts selling bread at 7 am", origin="said")
         merged, is_error = client.call("memory_merge", fact_id=keep["fact_id"], **{"from": [copy["fact_id"]]})
         assert not is_error, merged

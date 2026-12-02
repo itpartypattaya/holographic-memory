@@ -212,7 +212,7 @@ Questions and problems: [issues](https://github.com/itpartypattaya/holographic-m
 | `memory_probe` / `memory_related` | everything about a person or thing / facts structurally related to it (HRR) |
 | `memory_reason` | facts that involve all of the named people or things |
 | `memory_change` / `memory_correct` / `memory_end` / `memory_revert` | it changed / it was wrong / it no longer holds / undo the last of these; history is kept. A change drops the old text's keywords unless given again (`keywords_cleared` names them); keywords given with a correction replace the fact's, otherwise it keeps its own. `origin` (said / confirmed / inferred) as on `memory_add`: a correction without one keeps the fact's, a change without one is the agent's own claim |
-| `memory_merge` | two or more facts say the same thing: they become part of one, their history and sources stay under it, their keywords are joined |
+| `memory_merge` | two or more facts say the same thing: they become part of one, their history and sources stay under it, their keywords are joined. A copy that says a number, date, version, host, path or address the kept fact does not, or differs from it in a negation, is refused with what it would lose; `accept_loss: true` (the person said to merge anyway) merges it and the answer lists it under `dropped` |
 | `memory_forget` | delete a fact with its whole history, when the person asks to forget it |
 | `memory_history` | a fact's versions: what it said when, where each was written, what was merged into it |
 | `memory_update` | give a fact keywords or another category (not a new text) |

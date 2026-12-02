@@ -18,6 +18,7 @@ import unicodedata
 from datetime import date, datetime, timezone
 
 from .entity_names import entity_key
+from .text import merge_loss
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +186,16 @@ class ChangedSince(ValueError):
     def __init__(self, current: dict):
         super().__init__("changed_since: " + ", ".join(f"#{f} is at version id {v}" for f, v in current.items()))
         self.current = current
+
+
+class DetailsLost(ValueError):
+    """A merge whose copy says what the fact that stays does not — a number, a version, a host, a path, an address —
+    or differs from it in a negation (text.merge_loss): merged, it would leave the present. Checked inside the
+    merge's transaction, after `expect`; nothing was written. *losses*: [{fact_id, details, negation}], per copy."""
+
+    def __init__(self, losses: list[dict]):
+        self.losses = losses
+        super().__init__("would drop: " + "; ".join(f"#{x['fact_id']}" for x in losses))
 
 
 class NotOwned(ValueError):
@@ -795,7 +806,7 @@ class HistoryMixin:
     # -- merge (0.19.0) --------------------------------------------------------------------------------------------
 
     def merge_facts(self, keep: int, from_ids, *, tags=None, expect: dict | None = None,
-                    session_only: str | None = None) -> dict:
+                    session_only: str | None = None, accept_loss: bool = False) -> dict:
         """Two or more current facts say the same thing: the others (*from_ids*) become part of *keep*. Each copy's
         current version is closed as `merged` (valid time untouched; as_of clips it at the merge date), a fact_merges
         row says where it went, its entity links move to keep, its row leaves the current projection (with its FTS
@@ -809,7 +820,10 @@ class HistoryMixin:
         be a function (keep's tags, [each copy's tags]) -> the keep's new tags or None: it runs inside the transaction,
         after reconciliation, so a tag or keyword another writer gave keep a moment earlier is part of what it joins.
         Copies merged into keep's current version follow keep's new current one; copies merged into an earlier
-        version of the fact merged now keep that link (they said its claim of then: past_version, review 2)."""
+        version of the fact merged now keep that link (they said its claim of then: past_version, review 2).
+        A copy that says a detail keep does not, or differs from it in a negation (text.merge_loss), stops the whole
+        merge with DetailsLost, after `expect`; *accept_loss* (a person's "merge, I know") merges it and the answer
+        lists it under `dropped` (0.12.0)."""
         keep = int(keep)
         ids = [int(i) for i in (from_ids or ())]
         if not ids:
@@ -864,6 +878,13 @@ class HistoryMixin:
             if not copies:
                 return {"merged": [], "into": keep, "already": done, "counts_added": {"retrieval": 0, "helpful": 0},
                         "merged_confirmations": self._merged_confirmations(keep)}
+            losses = []  # the texts read here, in the transaction: what would really be merged (0.12.0)
+            for row in copies:
+                loss = merge_loss(fact["content"] or "", row["content"] or "")
+                if loss["details"] or loss["negation"]:
+                    losses.append({"fact_id": int(row["fact_id"]), **loss})
+            if losses and not accept_loss:  # accept_loss: the caller (a person's "merge, I know") lets them go
+                raise DetailsLost(losses)
             now = self._now()
             marks = ",".join("?" * len(copies))
             # Facts merged earlier into a copy now belong to keep. Those merged into the copy's current version said
@@ -916,9 +937,12 @@ class HistoryMixin:
             found = self._meta("history_schema")
             if not (found and found.strip().isdigit() and int(found) >= HISTORY_SCHEMA_VERSION):
                 self._set_meta("history_schema", str(HISTORY_SCHEMA_VERSION))
-            return {"merged": [int(r["fact_id"]) for r in copies], "into": keep, "already": done,
-                    "counts_added": {"retrieval": retrieval, "helpful": helpful},
-                    "merged_confirmations": self._merged_confirmations(keep)}
+            result = {"merged": [int(r["fact_id"]) for r in copies], "into": keep, "already": done,
+                      "counts_added": {"retrieval": retrieval, "helpful": helpful},
+                      "merged_confirmations": self._merged_confirmations(keep)}
+            if losses:  # merged with accept_loss: what left the present, for the caller's report
+                result["dropped"] = losses
+            return result
 
     def _refuse_absent(self, fact_id: int, what: str) -> None:
         """Why a fact cannot take part in a merge: it ended, or there is no such fact."""
