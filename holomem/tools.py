@@ -481,8 +481,9 @@ class Tools:
                                   "and memory_change {fact_id: <old id>, content} instead (one history); if the old "
                                   "one was wrong, memory_correct it; if both hold, keep both.")
                 if check.get("similar"):  # a retelling is what merge is for (review 2026-10-31)
-                    result["hint"] += (f" If it says the same as a similar one: memory_merge {{fact_id: <that id>, "
-                                       f"from: [{fact_id}]}} keeps one fact.")
+                    result["hint"] += (" If it says the same as a similar one: memory_merge {fact_id: <the one that "
+                                       "says more>, from: [<the other>]} keeps one fact (a merge that would drop a "
+                                       "number, name or address only the other says is refused).")
         if not created:
             return self._unlinked(_unkept(result, a.get("keywords"), store.fact_tags(fact_id)), a)
         return self._unlinked(_with_dropped(result, a.get("keywords")), a)

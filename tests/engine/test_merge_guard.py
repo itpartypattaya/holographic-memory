@@ -251,3 +251,109 @@ def test_the_schema_offers_accept_loss_as_a_boolean(memory):
     merge = next(t for t in tools if t["name"] == "memory_merge")
     assert merge["inputSchema"]["properties"]["accept_loss"]["type"] == "boolean"
     assert "accept_loss" not in merge["inputSchema"].get("required", [])
+
+
+# === review of PR #10 (Codex, Fable): what the first guard missed ===================================================
+
+
+@pytest.mark.parametrize("keep_text, copy_text, lost", [
+    ("Созвон в 10:30", "Созвон в 10:00", "10:00"),  # ":00" is a time of its own, not a bare 10 inside 10:30
+    ("Встреча 02.12.2026 в офисе", "Встреча в офисе в 12", "12"),  # a part of a date is not a number said
+    ("Сервер 10.0.0.5", "5 серверов", "5"),  # nor a part of an address
+    ("Running version 2.15", "Running version 15", "15"),  # nor the tail of a version
+    ("Бэкапы на диске", "Бэкапы на /hdd10, хранить 1 копию", "1"),  # "1" is not hidden by the "1" inside /hdd10
+    ("Логи лежат в папке", "Логи лежат в /var/log", "/var/log"),  # a path without digits
+    ("Бэкапы лежат на сервере", "Бэкапы лежат на build.example.org", "build.example.org"),  # a host without digits
+    ("Проект лежит в документах", r"Проект лежит в C:\Users\passo\Documents\mafia", r"c:\users\passo\documents\mafia"),
+    ("Конфиг лежит в документах", r"Конфиг лежит в Documents\Hermes", r"documents\hermes"),  # a Windows path
+    ("会議は3時", "会議は４時", "4"),  # full-width digits
+    ("ราคา 500 บาท", "ราคา ๖๐๐ บาท", "600"),  # Thai digits
+    ("Тест при 5 градусах", "Тест при -5 градусах", "-5"),  # a sign
+    ("Тест при 5 градусах", "Тест при −5 градусах", "-5"),  # the minus sign itself
+])
+def test_review_details_the_first_guard_let_go(store, keep_text, copy_text, lost):
+    assert lost in _lost(store, keep_text, copy_text)[0]["details"]
+
+
+def test_a_traditional_negation_character_counts(store):
+    assert _lost(store, "我吃辣", "我沒吃辣")[0]["negation"] is True
+
+
+@pytest.mark.parametrize("keep_text, copy_text", [
+    ("Созвон в 10:30", "Созвон в 10"),  # the fact that stays says more: the hour is in it
+    ("Running version 2.15", "Running version 2"),
+    ("Андрей родился 09.05.1990", "Андрей родился 9 мая"),  # the day is the date's first number
+    ("Отпуск 21–23 мая", "Отпуск 21-23 мая"),  # an en dash and a hyphen are the same range
+    ("Limit is 90 km per hour", "Limit is 90 km/h"),  # a unit with a slash is no path
+    ("Ok, and/or later", "Later, and/or ok"),
+    ("Мерж в 9:00", "Мерж в ９:００"),  # the same time in full-width digits
+])
+def test_review_honest_merges_still_go_through(store, keep_text, copy_text):
+    keep, copy = _add(store, keep_text), _add(store, copy_text)
+    assert store.merge_facts(keep, [copy])["merged"] == [copy]
+
+
+def test_a_number_written_as_a_word_is_not_read_so_the_merge_is_refused(store):
+    """Known limit, intended direction: "seven" is not read as 7, so "at 7 am" is a detail the keep does not say in
+    digits. A refusal, never a silent loss; the refusal tells the agent to merge with accept_loss when the kept fact
+    says it in other words."""
+    assert _lost(store, "The bakery opens at seven", "The bakery opens at 7 am")[0]["details"] == ["7"]
+
+
+def test_a_huge_number_does_not_break_the_merge(store):
+    from holomem.engine.history import DetailsLost
+
+    keep = _add(store, "Номер заказа у поставщика есть")
+    copy = _add(store, "Номер заказа у поставщика " + "1" * 4301)
+    with pytest.raises(DetailsLost):
+        store.merge_facts(keep, [copy])
+    assert store.merge_facts(keep, [copy], accept_loss=True)["merged"] == [copy]
+
+
+def test_the_engine_counts_only_true_as_accept_loss(store):
+    from holomem.engine.history import DetailsLost
+
+    keep = _add(store, "Маша любит острое")
+    copy = _add(store, "Маша не любит острое")
+    for loose in ("false", "true", 1):
+        with pytest.raises(DetailsLost):
+            store.merge_facts(keep, [copy], accept_loss=loose)
+
+
+def test_the_keyword_callback_runs_only_for_a_merge_that_happens(store):
+    keep = _add(store, "День рождения Андрея в мае")
+    copy = _add(store, "Андрей родился 9 мая")
+    calls = []
+
+    def tags(keep_tags, copy_tags):
+        calls.append(copy_tags)
+        return None
+
+    from holomem.engine.history import DetailsLost
+
+    stale = {keep: store._current_version(keep)["version_id"] - 1}
+    with pytest.raises(ChangedSince):
+        store.merge_facts(keep, [copy], tags=tags, expect=stale)
+    with pytest.raises(DetailsLost):
+        store.merge_facts(keep, [copy], tags=tags)
+    assert calls == []
+    store.merge_facts(keep, [copy], tags=tags, accept_loss=True)
+    assert len(calls) == 1
+
+
+def test_the_refusal_names_every_lossy_copy_and_both_kinds_of_loss(memory):
+    keep = _tool_add(memory, "Маша любит острое блюдо")
+    negated = _tool_add(memory, "Маша не любит острое блюдо в 19:00")
+    dated = _tool_add(memory, "Маша любит острое блюдо с 2024 года")
+    answer, is_error = memory.call("memory_merge", fact_id=keep, **{"from": [negated, dated]})
+    assert is_error
+    error = answer["error"]
+    assert f"#{negated} says «19:00»" in error and "negation" in error and f"#{dated} says «2024»" in error
+
+
+def test_a_stale_expect_is_answered_before_a_lost_detail(memory):
+    keep = _tool_add(memory, "День рождения Андрея в мае")
+    copy = _tool_add(memory, "Андрей родился 9 мая")
+    seen = _store(memory)._current_version(keep)["version_id"] - 1
+    answer, is_error = memory.call("memory_merge", fact_id=keep, **{"from": [copy]}, expect={str(keep): seen})
+    assert is_error and "changed_since" in answer, answer

@@ -827,7 +827,7 @@ def test_the_write_check_points_a_near_duplicate_at_the_keep(memory):
 
 def test_add_with_a_similar_fact_points_to_merge(memory):
     """A new fact that says what a stored one says (a retelling) is what memory_merge is for: the answer that lists
-    the similar fact names it, with the new fact as the one to merge."""
+    the similar fact names it (keeping the one that says more: 0.12.0 refuses a merge that drops a detail)."""
     old = _tool_add(memory, KEEP_TEXT, origin="said")
     result = memory.call("memory_add", content=KEEP_TEXT + " museum", origin="said")[0]
     assert result["similar"][0]["fact_id"] == old, result

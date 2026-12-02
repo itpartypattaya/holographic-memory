@@ -22,7 +22,7 @@ instead of guessing what was stored; the plugin needs `uv` on PATH.
 - **Two facts say the same thing:** `memory_merge {fact_id: <keep>, from: [ids]}`; `memory_review` lists
   near-duplicates and other clean-up candidates. A copy with a number, date, version, host or address the keep does
   not say, or a "not" on one side only, is refused: correct the keep first, or `accept_loss: true` only when the
-  person said to merge anyway (tell them what was dropped).
+  keep already says it in other words ("seven" / "7") or the person said to merge anyway (tell them what was dropped).
 - **Help a fact be found:** `memory_update {fact_id, keywords}` (synonyms, translations); `memory_enrich` lists facts
   without keywords.
 - **Names:** `memory_entity {action: alias, name, other}` when one person has two names (Robert / Bob);
