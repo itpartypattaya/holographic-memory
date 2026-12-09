@@ -43,6 +43,11 @@ _EXPECT = {"type": "object", "additionalProperties": {"type": "integer"},
            "description": "Optional {\"<fact_id>\": <version_id>} as memory_history shows them: write only while each "
                           "named fact is still at that version (otherwise nothing is written: changed_since)."}
 
+_RESUME = {"type": "boolean",
+           "description": "With expect, optional: true only when you read the fact as ended and the person said it "
+                          "holds again. Without it a change or revert of a fact that has ended is refused (ended): "
+                          "another session may have ended it."}
+
 _ORIGIN = {"type": "string", "enum": ["said", "confirmed", "inferred"],
            "description": "said: the person stated it; confirmed: they agreed; inferred: your conclusion."}
 _PERSON = ("said", "confirmed")
@@ -73,7 +78,7 @@ SCHEMAS = [
      "one is kept as history. The old text's keywords go unless given again (the answer names them).",
      "inputSchema": {"type": "object", "properties": {"fact_id": _ID, "content": {"type": "string"},
                                                       "valid_from": _DAY, "entities": _ENTITIES, "keywords": _KEYWORDS,
-                                                      "origin": _ORIGIN, "expect": _EXPECT},
+                                                      "origin": _ORIGIN, "expect": _EXPECT, "resume": _RESUME},
                      "required": ["fact_id", "content"]}},
     {"name": "memory_correct", "description": "The fact was wrong: the right text (and/or start date) replaces it; the "
      "wrong one never comes back as the past. Keywords given replace the fact's; without them it keeps its own. "
@@ -86,7 +91,8 @@ SCHEMAS = [
      "inputSchema": {"type": "object", "properties": {"fact_id": _ID, "valid_to": _DAY, "expect": _EXPECT},
                      "required": ["fact_id"]}},
     {"name": "memory_revert", "description": "Undo the last change or correction of a fact.",
-     "inputSchema": {"type": "object", "properties": {"fact_id": _ID}, "required": ["fact_id"]}},
+     "inputSchema": {"type": "object", "properties": {"fact_id": _ID, "expect": _EXPECT, "resume": _RESUME},
+                     "required": ["fact_id"]}},
     {"name": "memory_forget", "description": "Delete a fact with its whole history, when the person asks to forget it.",
      "inputSchema": {"type": "object", "properties": {"fact_id": _ID, "expect": _EXPECT}, "required": ["fact_id"]}},
     {"name": "memory_history", "description": "A fact's versions: what it said when, where each was written.",
@@ -338,7 +344,7 @@ class Tools:
 
     def call(self, name: str, args: dict) -> tuple[dict, bool]:
         """(answer, is_error)."""
-        from .engine.history import ChangedSince, HistoryTooNew, NotFound
+        from .engine.history import ChangedSince, EndedSince, HistoryTooNew, NotFound
         from .engine.store import DuplicateContentError
 
         handler = getattr(self, name, None) if name in NAMES else None
@@ -364,6 +370,11 @@ class Tools:
         except ChangedSince as exc:  # nothing was written: each named fact's current version id (null: none)
             return {"error": "a fact changed since it was read; nothing was written; read its history again",
                     "changed_since": {str(f): v for f, v in exc.current.items()}}, True
+        except EndedSince as exc:  # nothing was written: the fact has ended; resume says the caller read it so
+            return {"error": f"fact #{exc.fact_id} has ended ({exc.valid_to}); nothing was written. If you read it while "
+                             "it held, another session ended it: read its history again. If you read it as ended and "
+                             "the person said it holds again, repeat the call with resume: true",
+                    "ended": {str(exc.fact_id): exc.valid_to}}, True
         except UnicodeError as exc:
             logger.warning("holomem: %s failed (%s)", name, type(exc).__name__)
             return {"error": f"{name} failed ({type(exc).__name__})"}, True
@@ -403,14 +414,16 @@ class Tools:
             raise Refusal(f"{name}: 'expect' names the same fact twice")
         return seen or None
 
-    def _expecting(self, a: dict, name: str):
+    def _expecting(self, a: dict, name: str, bring_back: int | None = None):
         """The block a write runs in: with 'expect', the store's conditional transaction (issue #2: the write applies
         only while each named fact is at the version given, checked in the write's own transaction); without, as
         before."""
         import contextlib
 
         expect = self._expect(a, name)
-        return self.store.expecting(expect) if expect else contextlib.nullcontext()
+        if not expect:
+            return contextlib.nullcontext()
+        return self.store.expecting(expect, bring_back=bring_back, resume=a.get("resume") is True)
 
     def _fact(self, a: dict) -> int:
         try:
@@ -496,7 +509,7 @@ class Tools:
         self._screen(content, "changed", person=origin in _PERSON)
         words = self._keyword_check(a, "changed")
         fact_id = self._fact(a)
-        with self._expecting(a, "memory_change"):
+        with self._expecting(a, "memory_change", bring_back=fact_id):
             stored = self.store.fact_tags(fact_id)
             tags = join_tags(split_tags(stored)[0], words)
             if stored is None and a.get("keywords") is None:
@@ -542,9 +555,11 @@ class Tools:
             return dict(self.store.end_fact(fact_id, valid_to=a.get("valid_to")))
 
     def memory_revert(self, a: dict) -> dict:
-        # the version made current again is screened as what it was: the person's words stay theirs (Codex review)
-        return dict(self.store.revert_fact(self._fact(a),
-                                           screen=lambda text, origin: write_problem(text, origin in _PERSON)))
+        fact_id = self._fact(a)
+        with self._expecting(a, "memory_revert", bring_back=fact_id):
+            # the version made current again is screened as what it was: the person's words stay theirs (Codex review)
+            return dict(self.store.revert_fact(fact_id,
+                                               screen=lambda text, origin: write_problem(text, origin in _PERSON)))
 
     def memory_forget(self, a: dict) -> dict:
         fact_id = self._fact(a)

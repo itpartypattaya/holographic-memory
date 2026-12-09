@@ -229,10 +229,13 @@ Questions and problems: [issues](https://github.com/itpartypattaya/holographic-m
 
 **Writing to the version the person saw.** A tool that shows a fact and applies the answer later (a review, a nightly
 report, another session) passes `expect: {"<fact_id>": <version_id>}`, the version ids `memory_history` showed, to
-`memory_change`, `memory_correct`, `memory_end`, `memory_forget`, `memory_feedback`, `memory_update` or
-`memory_merge`. The write applies only while every named fact is still at that version, checked in the write's own
-transaction, so no other session can change it in between. Otherwise nothing is written and the answer's
-`changed_since` gives each named fact's current version id (`null`: forgotten). Without `expect` a write is as before.
+`memory_change`, `memory_correct`, `memory_end`, `memory_revert` (since 0.13.0), `memory_forget`, `memory_feedback`,
+`memory_update` or `memory_merge`. The write applies only while every named fact is still at that version, checked in
+the write's own transaction, so no other session can change it in between. Otherwise nothing is written and the
+answer's `changed_since` gives each named fact's current version id (`null`: forgotten). Without `expect` a write is
+as before. `memory_end` closes the version in place, so its id stays the one read while the fact held: since 0.13.0 a
+`memory_change` or `memory_revert` with `expect` of a fact that has ended is refused (`ended`) unless it says
+`resume: true` (you read the fact as ended and the person said it holds again).
 
 **An unknown argument is refused.** Every tool's schema says `additionalProperties: false`, and a call with a key the
 tool does not take (a misspelt `limt` or `valid_form`) gets an error naming it and the keys the tool takes; nothing
