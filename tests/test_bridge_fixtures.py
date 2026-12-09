@@ -306,6 +306,12 @@ def test_messages_are_bridge_documents(path):
     data = json.loads(path.read_text(encoding="utf-8"))
     if path.name != "receipt-row.json":  # a row of the receipts table, not a message
         assert data["protocol"] == "bridge/1"
+
+
+@pytest.mark.parametrize("path", sorted(p for p in FIX.rglob("*") if p.is_file()), ids=lambda p: p.name)
+def test_fixtures_are_lf_as_checked_out(path):
+    """The folder is `-text` (so tests/test_line_endings.py leaves it out): its LF is held here, on the bytes a
+    checkout gives, Windows included."""
     assert b"\r" not in path.read_bytes()
 
 
@@ -376,8 +382,10 @@ DIRTY = {
     "truncated.json": ("bad_request", lambda raw: CONTROL if raw and CONTROL.startswith(raw) and raw != CONTROL else raw),
     "trailing-garbage.json": ("bad_request",
                               lambda raw: raw[:len(CONTROL)] if raw.startswith(CONTROL) and len(raw) > len(CONTROL) else raw),
-    "bad-utf8.bin": ("bad_request", lambda raw: raw.replace(b"this t" + bytes([0xC3, 0x28]) + b"xt", b"this text", 1)),
-    "utf16.json": ("bad_request", lambda raw: raw.decode("utf-16").encode("utf-8") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw),
+    "bad-utf8": ("bad_request", lambda raw: raw.replace(b"this t" + bytes([0xC3, 0x28]) + b"xt", b"this text", 1)),
+    "utf16": ("bad_request",
+              lambda raw: raw.decode("utf-16").encode("utf-8") if raw[:2] in (bytes([0xFF, 0xFE]), bytes([0xFE, 0xFF]))
+              else raw),
     "bom.json": ("bad_request", lambda raw: raw[3:] if raw.startswith(bytes([0xEF, 0xBB, 0xBF])) else raw),
     "not-object.json": ("bad_request", lambda raw: raw[1:-1] if raw[:1] == b"[" and raw[-1:] == b"]" else raw),
     "duplicate-keys.json": ("bad_request",
@@ -401,13 +409,40 @@ def test_control_request_is_accepted_and_complete():
         _check_op_id(data, op)
 
 
+# Inputs that are not UTF-8 text are described in dirty-derived.json and built here: the repository root is the
+# Claude plugin directory, whose validator takes every file for UTF-8 text (tests/test_plugin_directory_files.py).
+DERIVED = json.loads((FIX / "dirty-derived.json").read_text(encoding="utf-8"))
+
+
+def _dirty_bytes(name: str) -> bytes:
+    if name not in DERIVED:
+        return (FIX / "dirty" / name).read_bytes()
+    spec = DERIVED[name]
+    source = (FIX / "dirty" / spec["from"]).read_bytes()
+    if set(spec) == {"from", "code", "encode"}:
+        return source.decode("utf-8").encode(spec["encode"])
+    assert set(spec) == {"from", "code", "replace_utf8", "with_hex"}
+    assert source.count(spec["replace_utf8"].encode("utf-8")) == 1
+    return source.replace(spec["replace_utf8"].encode("utf-8"), bytes.fromhex(spec["with_hex"]))
+
+
 def test_every_dirty_file_is_listed():
-    assert sorted(DIRTY) == sorted(p.name for p in (FIX / "dirty").iterdir() if p.name != "control-valid.json")
+    stored = {p.name for p in (FIX / "dirty").iterdir() if p.name != "control-valid.json"}
+    assert not stored & set(DERIVED)
+    assert sorted(DIRTY) == sorted(stored | set(DERIVED))
+    assert all(DERIVED[name]["code"] == DIRTY[name][0] for name in DERIVED)
+
+
+@pytest.mark.parametrize("path", sorted((FIX / "dirty").iterdir()), ids=lambda p: p.name)
+def test_stored_dirty_inputs_are_utf8_text(path):
+    data = path.read_bytes()
+    data.decode("utf-8")
+    assert b"\0" not in data
 
 
 @pytest.mark.parametrize("name", sorted(DIRTY))
 def test_dirty_input_has_its_own_defect_and_code(name):
-    raw = (FIX / "dirty" / name).read_bytes()
+    raw = _dirty_bytes(name)
     code, undo = DIRTY[name]
     with pytest.raises(Refused) as refused:
         _strict(raw)

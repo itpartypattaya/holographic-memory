@@ -3,3 +3,5 @@
 *.gz binary
 # vendored byte for byte (ENGINE.json hashes the bytes of the plugin tag): no line-ending conversion
 holomem/engine/** -text
+# bridge fixtures: their bytes are hashed and compared (docs/bridge.md 16); no line-ending conversion on checkout
+tests/fixtures/bridge/** -text

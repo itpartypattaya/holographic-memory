@@ -305,11 +305,17 @@ CREATE TABLE IF NOT EXISTS bridge_rules (
 
 | Step | Defect | Code | Fixture in `dirty/` |
 |---|---|---|---|
-| 1 | not UTF-8, a BOM, UTF-16, empty or blank input, not one JSON document (truncated, data after it), not an object, a key twice in one object, `NaN` / `Infinity`, a lone surrogate (`\ud800`) in a string | `bad_request` | `bad-utf8.bin`, `bom.json`, `utf16.json`, `empty.bin`, `whitespace.bin`, `truncated.json`, `trailing-garbage.json`, `not-object.json`, `duplicate-keys.json`, `nan.json`, `lone-surrogate.json` |
+| 1 | not UTF-8, a BOM, UTF-16, empty or blank input, not one JSON document (truncated, data after it), not an object, a key twice in one object, `NaN` / `Infinity`, a lone surrogate (`\ud800`) in a string | `bad_request` | `bad-utf8`\*, `bom.json`, `utf16`\*, `empty.bin`, `whitespace.bin`, `truncated.json`, `trailing-garbage.json`, `not-object.json`, `duplicate-keys.json`, `nan.json`, `lone-surrogate.json` |
 | 2 | `protocol` is not `bridge/1` | `protocol_mismatch` | `wrong-protocol.json` |
 | 3 | an unknown key at any level | `unknown_field` | `unknown-field.json`, `unknown-field-op.json`, `unknown-field-revision.json`, `unknown-field-expect.json` |
 | 4 | an unknown `op` or `kind` | `unknown_op` | `unknown-op.json` |
 | 5 | a field missing, of the wrong type or out of range | `bad_request` | — |
+
+\* not kept as files: the repository root is the Claude plugin directory, whose validator reads every file as
+UTF-8 text. `dirty-derived.json` describes them as text (which bytes of `control-valid.json` to replace by which hex,
+or which encoding to re-encode it in), and a test builds them when it runs. Every file in `dirty/` is UTF-8 without a
+NUL byte, and the fixtures are kept byte for byte (`-text` in `.gitattributes`: a Windows checkout must not turn their
+LF into CRLF).
 
 `dirty/control-valid.json` is the request every other file is made from by one defect; it must be accepted, and
 undoing each file's defect must give it back byte for byte (so each file fails for its own reason).
@@ -806,13 +812,14 @@ Examples: `messages/export-promote-request.json`, `promote-add-*.json`, `promote
 | journal, receipts, approvals, batches, rules (names the owner excluded only), `status`, `check`, `--dry-run`, logs, stderr, error answers, argv, environment | **no** |
 
 - **Received store on Hermes** is read only when the turn's author is the owner of the pair — checked by profile,
-  platform and user id from the gateway's trusted context — and the chat is the owner's DM with the agent, or a chat
-  in `inbox_chats` (empty by default). Every read path checks it: prefetch, search, historical search, history, probe,
-  a call by id, background tasks, cron. No identity (cron without a chat, a subagent) — no access (T-PRIV-01).
-- **Open, the owner's decision pending:** may `inbox_chats` list a chat with other people (a group or a group's
-  topic)? The plan's decision lets the owner add any chat; its acceptance criterion and section 17 say a group never
-  sees received facts. Until decided, implementations accept only private chats in `inbox_chats` (a group id there is
-  refused when the configuration is read), and T-PRIV-01 includes the owner's own turn in a group whose id is listed.
+  platform and user id from the gateway's trusted context — and the chat is a **private chat of the owner**: the DM
+  with the agent, or another private chat the owner listed in `inbox_chats` (empty by default). Every read path checks
+  it: prefetch, search, historical search, history, probe, a call by id, background tasks, cron. No identity (cron
+  without a chat, a subagent) — no access (T-PRIV-01).
+- **`inbox_chats` holds private chats only.** A group, a supergroup, a channel or a topic of a group is never a place
+  for received facts (the owner's decision): such an id is refused when the configuration is read, and refused again
+  at every read by the chat type in the gateway's context, so a group that got into the list anyway still sees nothing
+  (T-PRIV-01, T-PRIV-08).
 - In `scope=user` the active store follows the turn's author; the received store is attached per turn by the same
   check (T-PRIV-02).
 - Ordinary actions on a received fact in the DM (change, add of a related fact, automatic extraction from the
@@ -905,8 +912,9 @@ Every test asserts the absence of **all** fixture texts (as bytes, UTF-8 and the
 | T-CLN-04 | F4 | live Hermes gateway, forget from another process | no recall of the text |
 | T-CLN-05 | F9 | backup history rewrite fails | `backup: pending` |
 | T-PRM-01..05 | F4 | 13 | as listed there |
-| T-PRIV-01 | F4 | received fact by every read path: a group chat; the owner's own turn in a group listed in `inbox_chats`; cron; subagent | absent |
-| T-PRIV-02 | F4 | `scope=user`, author changes per turn | attached only for the owner in DM / `inbox_chats` |
+| T-PRIV-01 | F4 | received fact by every read path: a group chat; the owner's own turn in a group, and in a group's topic, whose id was put into `inbox_chats` past the configuration check; cron; subagent | absent |
+| T-PRIV-08 | F4 | configuration with a group, supergroup, channel or topic id in `inbox_chats` | refused when read, with the id named; private chats accepted |
+| T-PRIV-02 | F4 | `scope=user`, author changes per turn | attached only for the owner, in a private chat (DM or `inbox_chats`) |
 | T-PRIV-03 | F3 | `--dry-run` output | kinds, addresses, codes only |
 | T-PRIV-04 | F4 | edit / extraction about a received fact | written to the received store |
 | T-PRIV-05 | F4 | received store with embeddings configured globally | no embedding or rerank request |
@@ -942,6 +950,6 @@ the console's own code page, and the ssh key used again after the laptop slept.
 
 - Only the last state between two runs travels (11, row 21).
 - Facts with equal text that were never linked are not related by the bridge; `delete_entity` stays local.
-- Received facts on Hermes never reach a shared store (3.3); whether a listed group may read them is open (14).
+- Received facts on Hermes never reach a shared store (3.3) and are never read in a group or a group's topic (14).
 - Automatic relevance judgement without the owner is not in v1.
 - Layouts 3 and 4 (6.3) are not supported.

@@ -338,8 +338,6 @@ def dirty() -> dict[str, bytes]:
         "whitespace.bin": bytes([32, 10, 9, 10]),
         "truncated.json": ok[: len(ok) // 2],
         "trailing-garbage.json": ok + bytes([10]) + b'{"protocol": "bridge/1"}',
-        "bad-utf8.bin": ok.replace(b"this text", b"this t" + bytes([0xC3, 0x28]) + b"xt", 1),
-        "utf16.json": text.encode("utf-16"),
         "bom.json": bytes([0xEF, 0xBB, 0xBF]) + ok,
         "not-object.json": b"[" + ok + b"]",
         "duplicate-keys.json": one('"op": "apply"', '"op": "apply", "op": "apply"'),
@@ -352,6 +350,22 @@ def dirty() -> dict[str, bytes]:
         "unknown-field-expect.json": one('"expect": {"fact_id": 7', '"expect": {"note": "' + MARKER + '", "fact_id": 7'),
         "unknown-op.json": one('"kind": "add"', '"kind": "rewrite"'),
     }
+
+
+# Inputs that are not UTF-8 text are not kept as files: the repository root is the Claude plugin directory, whose
+# validator reads every file as UTF-8 text and sends any other to a manual review. They are described here, as text,
+# and built from control-valid.json by the test (and by any implementation's test) when it runs.
+DERIVED = {
+    "bad-utf8": {"from": "control-valid.json", "code": "bad_request", "replace_utf8": "this text",
+                 "with_hex": (b"this t" + bytes([0xC3, 0x28]) + b"xt").hex()},
+    "utf16": {"from": "control-valid.json", "code": "bad_request", "encode": "utf-16"},
+}
+
+
+def build_derived(spec: dict, source: bytes) -> bytes:
+    if "encode" in spec:
+        return source.decode("utf-8").encode(spec["encode"])
+    return source.replace(spec["replace_utf8"].encode("utf-8"), bytes.fromhex(spec["with_hex"]), 1)
 
 
 def main(out: Path) -> None:
@@ -369,7 +383,13 @@ def main(out: Path) -> None:
     for old in (out / "dirty").iterdir():
         old.unlink()
     for name, raw in dirty().items():
+        raw.decode("utf-8")  # every stored input is UTF-8 text (see DERIVED)
+        assert b"\0" not in raw
         (out / "dirty" / name).write_bytes(raw)
+    built = {name: build_derived(spec, control()) for name, spec in DERIVED.items()}
+    assert all(raw != control() for raw in built.values())
+    (out / "dirty-derived.json").write_text(json.dumps(DERIVED, ensure_ascii=False, indent=1) + "\n",
+                                            encoding="utf-8", newline="\n")
     print(f"{len(data['op_ids'])} op_ids, {len(data['fingerprints'])} fingerprints, {len(msgs)} messages -> {out}")
 
 
