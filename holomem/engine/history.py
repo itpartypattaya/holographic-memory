@@ -178,6 +178,16 @@ class HistoryTooNew(RuntimeError):
     to open it (its migration would stamp the schema back and could mis-read new columns); readers still read."""
 
 
+class EndedSince(ValueError):
+    """A conditional write that would bring back a fact which has ended (as hermes-plugin-holographic 0.45.0): an end
+    closes the version in place, so its id is the one the caller may have read while the fact held. Nothing was
+    written; *valid_to*: when it ended. The caller that read it as ended says so with `resume`."""
+
+    def __init__(self, fact_id: int, valid_to):
+        super().__init__(f"fact #{fact_id} has ended ({valid_to})")
+        self.fact_id, self.valid_to = fact_id, valid_to
+
+
 class ChangedSince(ValueError):
     """A conditional write (`expect`: a merge, or any write in expecting()): a named fact's current version is not
     the one the caller saw. Nothing was written; *current* maps each named fact to its current version id (None: no
@@ -692,7 +702,7 @@ class HistoryMixin:
             raise ValueError(f"not reverted: the earlier version {problem}")
 
     @contextlib.contextmanager
-    def expecting(self, expect: dict | None):
+    def expecting(self, expect: dict | None, *, bring_back: int | None = None, resume: bool = False):
         """A conditional write (issue #2): the writes in the block apply only while each fact in *expect*
         ({fact_id: version_id}, as memory_history shows them) is still at that version: its head, the current version
         or the ended one of a fact that left the present (None, or a forgotten fact, has none). Checked in the block's
@@ -715,6 +725,13 @@ class HistoryMixin:
                     current[f] = int(last["version_id"]) if last is not None else None
                 if any(current[f] != seen[f] for f in seen):
                     raise ChangedSince({f: current[f] for f in seen if current[f] != seen[f]})
+                # *bring_back*: the fact a change or revert in the block would make hold again. Its head may be the
+                # ended version, whose id is the one read while it held: without *resume* a stale write would undo
+                # another session's end (review of hermes-plugin-holographic 0.44.0, Fable 2026-12-09)
+                if bring_back is not None and not resume and int(bring_back) in seen:
+                    head = self._head_version(int(bring_back))
+                    if head is not None and head["status"] == "ended":
+                        raise EndedSince(int(bring_back), head["valid_to"])
             yield
 
     def forget_fact(self, fact_id: int) -> dict:
