@@ -366,6 +366,22 @@ receipt lookup (9.5) (T-WIRE-06).
 | 3. Both on one VPS | not supported yet |
 | 4. Hermes on the PC, Claude/Codex on a VPS | not supported yet |
 
+### 6.4 Known limits of the transport
+
+On a timeout the orchestrator kills the endpoint's whole process tree: on Windows `taskkill /T` from the endpoint's
+pid, elsewhere the endpoint's own process group. Two cases stay outside it in v1:
+
+- **Windows: a launcher that exits before its child.** When the launcher has already exited and a process it started
+  still holds the answer pipe, `taskkill /T` no longer finds that process from the launcher's pid: it is not killed and
+  may run on. The launchers of 6.2 (`uv run`, the `python.exe` of a venv) wait for their child, so this takes a
+  launcher that does not; closing it would need a Windows Job Object.
+- **An endpoint that never reads its stdin.** When the process holding the request pipe does not read it, the
+  orchestrator's thread writing the request stays blocked, the request in its memory, until that process exits. An
+  endpoint of 6.1 reads its request first.
+
+In both cases the call itself returns no later than its timeout plus 5 seconds, with `transport_failed`: the
+operations stay `sent` and are recovered by receipt lookup (9.5).
+
 ## 7. `export`
 
 Read-only (rule 7): one read transaction, one snapshot.
