@@ -405,7 +405,8 @@ class Receiver:
         oid, store = op["op_id"], self.store
         if self.generation < head["generation"]:
             return {"op_id": oid, "result": "wrong_generation"}
-        if op.get("last_op") is not None and self.receipt(op["last_op"]) is None:
+        last = self.receipt(op["last_op"]) if op.get("last_op") is not None else None
+        if op.get("last_op") is not None and (last is None or last["pair"] != self.pair):  # this pair's own receipt
             return {"op_id": oid, "result": "rolled_back"}
         if head["epoch"] != op["expect_epoch"]:
             return {"op_id": oid, "result": "epoch_mismatch", "epoch": head["epoch"]}
@@ -432,7 +433,9 @@ class Receiver:
         if rev.get("status", "current") == "ended":  # an approved fact that ended before it was first sent
             end = parse_day(rev.get("valid_to"), field="valid_to", today=store.today())
             start = parse_day(rev.get("valid_from"), field="valid_from", today=store.today())
-            if end is None or (start and end <= start):
+            exact = bool(rev.get("valid_to_exact", True))
+            # end without a date on a fact that started that day: valid_to = valid_from, not exact (end_fact)
+            if end is None or (start and (end < start or (end == start and exact))):
                 raise ValueError("an ended revision needs a valid_to after its valid_from")
         elif rev.get("status", "current") != "current":
             raise ValueError("a revision is current or ended")

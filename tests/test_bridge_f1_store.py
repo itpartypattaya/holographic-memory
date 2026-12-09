@@ -801,3 +801,41 @@ def test_no_fact_text_reaches_the_log(tools, rcv, caplog):
     logging.getLogger("holomem").removeHandler(caplog.handler)
     assert_no_text_in(answers, caplog.text)
     assert_no_text(tools.store)
+
+
+# -- findings of the Hermes plugin's F1 review that hold here too (2026-12-10) ---------------------------------------
+
+def test_begin_run_takes_last_op_only_from_a_receipt_of_its_own_pair(tools):
+    """last_op is the newest op_id the journal confirmed in this store *for this pair* (10.2): another pair's receipt
+    with that op_id says nothing about this pair's history, so it does not stand in for the missing one."""
+    from holomem.bridge_store import Receiver, header, run_op_id
+
+    first_run(tools.store)  # p1: epoch 1
+    base = header(tools.store, "p1")["base_id"]
+    q = Receiver(tools.store, pair="q1", generation=1, epoch=1, src_side="hermes", dst_base=base)
+    q_op = run_op_id(PAIR_KEY, 1, base, 1) + "q"  # another pair's key gives another op_id
+    assert q.apply({"op_id": q_op, "kind": "begin_run", "expect_epoch": 0, "last_op": None})["result"] == "epoch"
+    p = Receiver(tools.store, pair="p1", generation=1, epoch=2, src_side="hermes", dst_base=base)
+    before = meta(tools.store)
+    answer = p.apply({"op_id": run_op_id(PAIR_KEY, 1, base, 2), "kind": "begin_run", "expect_epoch": 1,
+                      "last_op": q_op})
+    assert answer["result"] == "rolled_back"
+    assert meta(tools.store) == before
+
+
+def test_an_ended_revision_that_ended_the_day_it_started_is_added(tools, rcv):
+    """holomem's own end without a date, on a fact that started today, writes valid_to = valid_from with
+    valid_to_exact false ("some point before"): a revision the source really has, so the receiver takes it. Only an
+    end before the start, or on the very start day when exact, is malformed."""
+    today = tools.store.today()
+    op = add_op(rcv, TEXT, valid_from=today, valid_to=today, valid_to_exact=False, status="ended")
+    answer = rcv.apply(op)
+    assert answer["result"] == "added" and answer["target"]["status"] == "ended"
+    v = rows(tools.store, "SELECT valid_from, valid_to, valid_to_exact FROM fact_versions WHERE fact_id = ?",
+             (answer["target"]["fact_id"],))
+    assert v == [{"valid_from": today, "valid_to": today, "valid_to_exact": 0}]
+    exact = add_op(rcv, TEXT_2, fact=13, version=13, valid_from=today, valid_to=today, valid_to_exact=True,
+                   status="ended")
+    with pytest.raises(ValueError):
+        rcv.apply(exact)
+    assert rcv.receipt(exact["op_id"]) is None
