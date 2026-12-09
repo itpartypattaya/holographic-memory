@@ -1,0 +1,1 @@
+{"protocol": "bridge/1", "op": "apply", "pair": "p1", "generation": 1, "epoch": 7, "dst_base": "cccccccccccccccccccccccccccccccc", "ops": [{"op_id": "op1:0000000000000000000000000000000000000000000000000000000000000000", "kind": "add", "src": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:12@12", "src_fingerprint": "f1:00000000000000000000

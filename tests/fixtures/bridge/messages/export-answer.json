@@ -1,0 +1,83 @@
+{
+ "protocol": "bridge/1",
+ "side": "hermes",
+ "base_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "epoch": 7,
+ "facts": [
+  {
+   "fact_id": 12,
+   "status": "current",
+   "version_id": 12,
+   "fingerprint": "f1:7059c3a9f6d390518b9b2fc10586091479888b3faf949abfcc71f73266bee5d8",
+   "digest": "25ba6f31c4667d2df057b867116ae863acf28bca197abb5b83567a0d8aa54795",
+   "revision": {
+    "content": "Marker 7f3a: the test router sits in room B.",
+    "category": "general",
+    "tags": "",
+    "keywords": [],
+    "entities": [],
+    "origin": "said",
+    "valid_from": null,
+    "valid_to": null,
+    "valid_to_exact": true,
+    "status": "current"
+   },
+   "history_since_agreed": []
+  },
+  {
+   "fact_id": 3,
+   "status": "ended",
+   "version_id": 3,
+   "fingerprint": "f1:541d895c32d7698403e74d7ad9d8014883819e287d4ef2823ca7ac32342e6537",
+   "digest": "a033a85e5c2456d802b2dcf59df7dab9950c0b9e37431707039245704ca5c047",
+   "revision": {
+    "content": "Маркер 7f3a: тестовый роутер Zeta стоит в комнате Б.",
+    "category": "general",
+    "tags": "",
+    "keywords": [
+     "роутер",
+     "Room"
+    ],
+    "entities": [
+     "Zeta"
+    ],
+    "origin": "said",
+    "valid_from": null,
+    "valid_to": "2026-12-01",
+    "valid_to_exact": true,
+    "status": "ended"
+   },
+   "history_since_agreed": []
+  },
+  {
+   "fact_id": 9,
+   "status": "newer_unapproved",
+   "version_id": 14
+  },
+  {
+   "fact_id": 15,
+   "status": "changed_since_approval",
+   "version_id": 16
+  },
+  {
+   "fact_id": 20,
+   "status": "excluded"
+  },
+  {
+   "fact_id": 21,
+   "status": "merged_into",
+   "into": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:22"
+  },
+  {
+   "fact_id": 4,
+   "status": "forgotten",
+   "digests": [
+    "b1f16f559dcaf85f7f148331fe8c188636b6f277595a704d8d7a2685544ba036"
+   ]
+  },
+  {
+   "fact_id": 99,
+   "status": "unknown"
+  }
+ ]
+}

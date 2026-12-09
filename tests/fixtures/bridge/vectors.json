@@ -1,0 +1,206 @@
+{
+ "made_by": "scripts/bridge_vectors.py",
+ "tombstone_key_hex": "00112233445566778899aabbccddeeff",
+ "pair_key_hex": "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100",
+ "fingerprints": {
+  "plain": {
+   "revision": {
+    "content": "Marker 7f3a: the test router sits in room B.",
+    "category": "general",
+    "tags": "",
+    "keywords": [],
+    "entities": [],
+    "origin": "said",
+    "valid_from": null,
+    "valid_to": null,
+    "valid_to_exact": true,
+    "status": "current"
+   },
+   "entity_keys": [],
+   "canonical_utf8": "[\"rev/1\",\"Marker 7f3a: the test router sits in room B.\",\"general\",\"\",[],[],\"said\",null,null,true,\"current\"]",
+   "fingerprint": "f1:7059c3a9f6d390518b9b2fc10586091479888b3faf949abfcc71f73266bee5d8"
+  },
+  "cyrillic_with_names": {
+   "revision": {
+    "content": "Маркер 7f3a: тестовый роутер Zeta стоит в комнате Б.",
+    "category": "general",
+    "tags": "",
+    "keywords": [
+     "роутер",
+     "Room"
+    ],
+    "entities": [
+     "Zeta"
+    ],
+    "origin": "said",
+    "valid_from": null,
+    "valid_to": null,
+    "valid_to_exact": true,
+    "status": "current"
+   },
+   "entity_keys": [
+    "zeta"
+   ],
+   "canonical_utf8": "[\"rev/1\",\"Маркер 7f3a: тестовый роутер Zeta стоит в комнате Б.\",\"general\",\"\",[\"Room\",\"роутер\"],[\"zeta\"],\"said\",null,null,true,\"current\"]",
+   "fingerprint": "f1:ab3e9087d0fb2e4b8e12d777480930da1aaa1671832277010542af72933da475"
+  },
+  "category_changed_in_place": {
+   "revision": {
+    "content": "Marker 7f3a: the test router sits in room B.",
+    "category": "infrastructure",
+    "tags": "",
+    "keywords": [],
+    "entities": [],
+    "origin": "said",
+    "valid_from": null,
+    "valid_to": null,
+    "valid_to_exact": true,
+    "status": "current"
+   },
+   "entity_keys": [],
+   "canonical_utf8": "[\"rev/1\",\"Marker 7f3a: the test router sits in room B.\",\"infrastructure\",\"\",[],[],\"said\",null,null,true,\"current\"]",
+   "fingerprint": "f1:e4115275fa7283dda5c537b7ec3646223d427fa87189a2f688a015691447556b"
+  },
+  "ended": {
+   "revision": {
+    "content": "Marker 7f3a: the test router sits in room B.",
+    "category": "general",
+    "tags": "",
+    "keywords": [],
+    "entities": [],
+    "origin": "said",
+    "valid_from": null,
+    "valid_to": "2026-12-01",
+    "valid_to_exact": true,
+    "status": "ended"
+   },
+   "entity_keys": [],
+   "canonical_utf8": "[\"rev/1\",\"Marker 7f3a: the test router sits in room B.\",\"general\",\"\",[],[],\"said\",null,\"2026-12-01\",true,\"ended\"]",
+   "fingerprint": "f1:065d0dac21b74ff426e979859bde63131ce17ea2f091d18cd476c2cd83237ecc"
+  },
+  "keywords_order_irrelevant": {
+   "revision": {
+    "content": "Marker 7f3a: the test router sits in room B.",
+    "category": "general",
+    "tags": "",
+    "keywords": [
+     "Room",
+     "роутер"
+    ],
+    "entities": [],
+    "origin": "said",
+    "valid_from": null,
+    "valid_to": null,
+    "valid_to_exact": true,
+    "status": "current"
+   },
+   "entity_keys": [],
+   "canonical_utf8": "[\"rev/1\",\"Marker 7f3a: the test router sits in room B.\",\"general\",\"\",[\"Room\",\"роутер\"],[],\"said\",null,null,true,\"current\"]",
+   "fingerprint": "f1:eb3bd5806971f048966562f714be2b28059ee1dbd99cb266300061b2a9bfdb59"
+  }
+ },
+ "digests": [
+  {
+   "text": "Marker 7f3a: the test router sits in room B.",
+   "normalized": "marker 7f3a: the test router sits in room b",
+   "digest": "25ba6f31c4667d2df057b867116ae863acf28bca197abb5b83567a0d8aa54795"
+  },
+  {
+   "text": "  marker 7F3A:  the test router sits in room b ",
+   "normalized": "marker 7f3a: the test router sits in room b",
+   "digest": "25ba6f31c4667d2df057b867116ae863acf28bca197abb5b83567a0d8aa54795"
+  },
+  {
+   "text": "Маркер 7f3a: тестовый роутер Zeta стоит в комнате Б.",
+   "normalized": "маркер 7f3a: тестовый роутер zeta стоит в комнате б",
+   "digest": "a033a85e5c2456d802b2dcf59df7dab9950c0b9e37431707039245704ca5c047"
+  }
+ ],
+ "op_ids": [
+  {
+   "why": "add from source A #12 v12",
+   "items": [
+    "bridge-op/1",
+    1,
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "cccccccccccccccccccccccccccccccc",
+    12,
+    12,
+    "f1:7059c3a9f6d390518b9b2fc10586091479888b3faf949abfcc71f73266bee5d8",
+    "add",
+    null
+   ],
+   "op_id": "op1:8780030be90c2a947cac5282eeaac3d9b5e5ee0fbb9c92b64112c49f2e62cff0"
+  },
+  {
+   "why": "same #12 v12 from source B: must differ",
+   "items": [
+    "bridge-op/1",
+    1,
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "cccccccccccccccccccccccccccccccc",
+    12,
+    12,
+    "f1:7059c3a9f6d390518b9b2fc10586091479888b3faf949abfcc71f73266bee5d8",
+    "add",
+    null
+   ],
+   "op_id": "op1:1f5b4e161be9f18500bbea7ba641b9366c8fbaa1755ad5bc09faa13794095bcf"
+  },
+  {
+   "why": "end of the same fact: must differ from its add",
+   "items": [
+    "bridge-op/1",
+    1,
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "cccccccccccccccccccccccccccccccc",
+    12,
+    12,
+    "f1:7059c3a9f6d390518b9b2fc10586091479888b3faf949abfcc71f73266bee5d8",
+    "end",
+    "cccccccccccccccccccccccccccccccc:3@3|f1:0000000000000000000000000000000000000000000000000000000000000000"
+   ],
+   "op_id": "op1:dd35cd3af8d1fd55f0cc3df876f89793e8e900e8a6912fcb1e425cbe28ce0fb5"
+  },
+  {
+   "why": "metadata changed in place, same version id: must differ",
+   "items": [
+    "bridge-op/1",
+    1,
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "cccccccccccccccccccccccccccccccc",
+    12,
+    12,
+    "f1:e4115275fa7283dda5c537b7ec3646223d427fa87189a2f688a015691447556b",
+    "add",
+    null
+   ],
+   "op_id": "op1:185aef4b2e1de7fb61a3f75e156f8fff95e77b3b5dc932885d4e7cfa0ad3892e"
+  },
+  {
+   "why": "next generation of the pair: must differ",
+   "items": [
+    "bridge-op/1",
+    2,
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "cccccccccccccccccccccccccccccccc",
+    12,
+    12,
+    "f1:7059c3a9f6d390518b9b2fc10586091479888b3faf949abfcc71f73266bee5d8",
+    "add",
+    null
+   ],
+   "op_id": "op1:aa72680d87b36acf7db520b1f56a65ccad16fb3b81882359809448cd3132b9b1"
+  },
+  {
+   "why": "begin_run",
+   "items": [
+    "bridge-run/1",
+    1,
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    7
+   ],
+   "op_id": "op1:9b1f00c1f39e236139a0c5b8a045fdac0d18663a05f954328eaa00b6f376ad65"
+  }
+ ]
+}

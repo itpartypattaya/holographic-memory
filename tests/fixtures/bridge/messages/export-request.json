@@ -1,0 +1,22 @@
+{
+ "protocol": "bridge/1",
+ "op": "export",
+ "pair": "p1",
+ "generation": 1,
+ "stores": [
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+ ],
+ "linked": [
+  {
+   "fact_id": 3,
+   "agreed_version": 3,
+   "agreed_fingerprint": "f1:7059c3a9f6d390518b9b2fc10586091479888b3faf949abfcc71f73266bee5d8"
+  },
+  {
+   "fact_id": 9,
+   "agreed_version": 11,
+   "agreed_fingerprint": "f1:1111111111111111111111111111111111111111111111111111111111111111"
+  }
+ ],
+ "candidates": true
+}

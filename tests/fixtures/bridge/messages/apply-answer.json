@@ -1,0 +1,71 @@
+{
+ "protocol": "bridge/1",
+ "side": "holomem",
+ "base_id": "cccccccccccccccccccccccccccccccc",
+ "epoch": 7,
+ "results": [
+  {
+   "op_id": "op1:9b1f00c1f39e236139a0c5b8a045fdac0d18663a05f954328eaa00b6f376ad65",
+   "result": "epoch",
+   "epoch": 7
+  },
+  {
+   "op_id": "op1:8780030be90c2a947cac5282eeaac3d9b5e5ee0fbb9c92b64112c49f2e62cff0",
+   "result": "added",
+   "target": {
+    "fact_id": 31,
+    "version_id": 40,
+    "fingerprint": "f1:7777777777777777777777777777777777777777777777777777777777777777",
+    "status": "current"
+   }
+  },
+  {
+   "op_id": "op1:dd35cd3af8d1fd55f0cc3df876f89793e8e900e8a6912fcb1e425cbe28ce0fb5",
+   "result": "changed_since",
+   "target": {
+    "fact_id": 3,
+    "version_id": 3,
+    "fingerprint": "f1:8888888888888888888888888888888888888888888888888888888888888888",
+    "status": "current"
+   }
+  },
+  {
+   "op_id": "op1:3333333333333333333333333333333333333333333333333333333333333333",
+   "result": "reverted",
+   "target": {
+    "fact_id": 7,
+    "version_id": 8,
+    "fingerprint": "f1:9999999999999999999999999999999999999999999999999999999999999999",
+    "status": "current"
+   }
+  },
+  {
+   "op_id": "op1:5555555555555555555555555555555555555555555555555555555555555555",
+   "result": "forgotten",
+   "target": {
+    "fact_id": 5,
+    "status": "forgotten"
+   },
+   "cleanup": {
+    "scrub": "pending"
+   }
+  },
+  {
+   "op_id": "op1:8780030be90c2a947cac5282eeaac3d9b5e5ee0fbb9c92b64112c49f2e62cff0",
+   "result": "repeat",
+   "then": {
+    "result": "added",
+    "target": {
+     "fact_id": 31,
+     "version_id": 40
+    }
+   },
+   "target": {
+    "fact_id": 31,
+    "version_id": 40,
+    "fingerprint": "f1:7777777777777777777777777777777777777777777777777777777777777777",
+    "status": "current"
+   }
+  }
+ ]
+}

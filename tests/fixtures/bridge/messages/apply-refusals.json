@@ -1,0 +1,60 @@
+{
+ "protocol": "bridge/1",
+ "side": "hermes",
+ "base_id": "cccccccccccccccccccccccccccccccc",
+ "epoch": 8,
+ "results": [
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "exists"
+  },
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "forgotten_here"
+  },
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "past_version_here"
+  },
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "merged_here"
+  },
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "target_merged"
+  },
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "target_forgotten"
+  },
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "not_same_fact"
+  },
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "screened"
+  },
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "already"
+  },
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "frozen"
+  },
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "wrong_generation"
+  },
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "wrong_store"
+  },
+  {
+   "op_id": "op1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "result": "epoch_mismatch"
+  }
+ ]
+}

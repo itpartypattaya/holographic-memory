@@ -1,0 +1,80 @@
+{
+ "protocol": "bridge/1",
+ "op": "apply",
+ "pair": "p1",
+ "generation": 1,
+ "epoch": 7,
+ "dst_base": "cccccccccccccccccccccccccccccccc",
+ "ops": [
+  {
+   "op_id": "op1:9b1f00c1f39e236139a0c5b8a045fdac0d18663a05f954328eaa00b6f376ad65",
+   "kind": "begin_run",
+   "expect_epoch": 6
+  },
+  {
+   "op_id": "op1:8780030be90c2a947cac5282eeaac3d9b5e5ee0fbb9c92b64112c49f2e62cff0",
+   "kind": "add",
+   "src": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:12@12",
+   "src_fingerprint": "f1:7059c3a9f6d390518b9b2fc10586091479888b3faf949abfcc71f73266bee5d8",
+   "revision": {
+    "content": "Marker 7f3a: the test router sits in room B.",
+    "category": "general",
+    "tags": "",
+    "keywords": [],
+    "entities": [],
+    "origin": "said",
+    "valid_from": null,
+    "valid_to": null,
+    "valid_to_exact": true,
+    "status": "current"
+   },
+   "expect": null
+  },
+  {
+   "op_id": "op1:dd35cd3af8d1fd55f0cc3df876f89793e8e900e8a6912fcb1e425cbe28ce0fb5",
+   "kind": "end",
+   "src": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:12@12",
+   "src_fingerprint": "f1:7059c3a9f6d390518b9b2fc10586091479888b3faf949abfcc71f73266bee5d8",
+   "valid_to": "2026-12-01",
+   "valid_to_exact": true,
+   "expect": {
+    "fact_id": 3,
+    "version_id": 3,
+    "fingerprint": "f1:0000000000000000000000000000000000000000000000000000000000000000",
+    "status": "current",
+    "valid_to": null
+   }
+  },
+  {
+   "op_id": "op1:3333333333333333333333333333333333333333333333333333333333333333",
+   "kind": "revert",
+   "src": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:9@11",
+   "src_fingerprint": "f1:1111111111111111111111111111111111111111111111111111111111111111",
+   "expect": {
+    "fact_id": 7,
+    "version_id": 9,
+    "fingerprint": "f1:4444444444444444444444444444444444444444444444444444444444444444",
+    "status": "current",
+    "valid_to": null
+   },
+   "restore_of": 8
+  },
+  {
+   "op_id": "op1:5555555555555555555555555555555555555555555555555555555555555555",
+   "kind": "forget",
+   "src": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:4@4",
+   "src_fingerprint": "f1:7059c3a9f6d390518b9b2fc10586091479888b3faf949abfcc71f73266bee5d8",
+   "expect": {
+    "fact_id": 5,
+    "version_id": 5,
+    "fingerprint": "f1:6666666666666666666666666666666666666666666666666666666666666666",
+    "status": "current",
+    "valid_to": null
+   }
+  },
+  {
+   "op_id": "op1:8780030be90c2a947cac5282eeaac3d9b5e5ee0fbb9c92b64112c49f2e62cff0",
+   "kind": "lookup"
+  }
+ ]
+}
