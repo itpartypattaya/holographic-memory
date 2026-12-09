@@ -497,6 +497,15 @@ class Tools:
                     result["hint"] += (" If it says the same as a similar one: memory_merge {fact_id: <the one that "
                                        "says more>, from: [<the other>]} keeps one fact (a merge that would drop a "
                                        "number, name or address only the other says is refused).")
+            # Stored all the same: the person may have asked to remember it again, which the agent knows and this
+            # does not (as the Hermes plugin's add); the agent is told, so it does not come back unnoticed (2026-12-10).
+            gone = store.forgotten_match(content)
+            if gone is not None:
+                result["forgotten_before"] = {"fact_id": gone["fact_id"], "forgotten_at": gone["forgotten_at"]}
+                result["hint"] = (f"The person asked to forget this (fact #{gone['fact_id']}, "
+                                  f"{gone['forgotten_at'][:10]}). Keep it only if they asked to remember it again; "
+                                  f"otherwise memory_forget {{fact_id: {fact_id}}}."
+                                  + (" " + result["hint"] if result.get("hint") else ""))
         if not created:
             return self._unlinked(_unkept(result, a.get("keywords"), store.fact_tags(fact_id)), a)
         return self._unlinked(_with_dropped(result, a.get("keywords")), a)
