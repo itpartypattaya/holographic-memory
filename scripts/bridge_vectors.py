@@ -336,8 +336,8 @@ def dirty() -> dict[str, bytes]:
     assert all(text.count(a) >= 1 for a in ('"kind": "add"', '"epoch": 7', '"expect": {"fact_id": 7'))
     return {
         "control-valid.json": ok,
-        "empty.bin": b"",
-        "whitespace.bin": bytes([32, 10, 9, 10]),
+        "empty.txt": b"",
+        "whitespace.txt": bytes([32, 10, 9, 10]),
         "truncated.json": ok[: len(ok) // 2],
         "trailing-garbage.json": ok + bytes([10]) + b'{"protocol": "bridge/1"}',
         "bom.json": bytes([0xEF, 0xBB, 0xBF]) + ok,

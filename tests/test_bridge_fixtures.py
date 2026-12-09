@@ -393,8 +393,8 @@ def _without(raw: bytes, added: str) -> bytes:
 
 # each file: the code it must get, and how its one defect is undone (the result must be the control, byte for byte)
 DIRTY = {
-    "empty.bin": ("bad_request", lambda raw: CONTROL if raw == b"" else raw),
-    "whitespace.bin": ("bad_request", lambda raw: CONTROL if raw and not raw.strip() else raw),
+    "empty.txt": ("bad_request", lambda raw: CONTROL if raw == b"" else raw),
+    "whitespace.txt": ("bad_request", lambda raw: CONTROL if raw and not raw.strip() else raw),
     "truncated.json": ("bad_request", lambda raw: CONTROL if raw and CONTROL.startswith(raw) and raw != CONTROL else raw),
     "trailing-garbage.json": ("bad_request",
                               lambda raw: raw[:len(CONTROL)] if raw.startswith(CONTROL) and len(raw) > len(CONTROL) else raw),
@@ -454,6 +454,12 @@ def test_stored_dirty_inputs_are_utf8_text(path):
     data = path.read_bytes()
     data.decode("utf-8")
     assert b"\0" not in data
+
+
+def test_no_fixture_is_named_as_a_binary():
+    """The fixtures are copied into hermes-plugin-holographic, whose install scan takes any `.bin` for a binary it
+    cannot scan: the verdict turns `caution` and the plugin stops updating itself."""
+    assert not [p.name for p in FIX.rglob("*") if p.suffix.lower() in {".bin", ".exe", ".dll", ".so", ".dylib"}]
 
 
 @pytest.mark.parametrize("name", sorted(DIRTY))
