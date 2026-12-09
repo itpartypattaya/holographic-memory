@@ -48,7 +48,7 @@ with open(os.path.join(folder, "argv.json"), "w", encoding="utf-8") as f:
 raw = sys.stdin.buffer.read()
 with open(os.path.join(folder, "received.bin"), "wb") as f:
     f.write(raw)
-text = json.loads(raw.decode("utf-8"))["ops"][1]["revision"]["content"] if mode in ("crash", "internal") else ""
+text = json.loads(raw.decode("utf-8"))["ops"][1]["revision"]["content"] if mode != "echo" else ""
 
 if mode == "echo":
     try:
@@ -85,6 +85,18 @@ if mode == "not-bridge":
     answer({"protocol": "bridge/2"})
 if mode == "bad-error":
     answer({"protocol": "bridge/1", "error": "bad_request"}, 2)
+if mode == "error-text":
+    answer({"protocol": "bridge/1", "error": {"code": text}}, 2)
+if mode == "error-message":
+    answer({"protocol": "bridge/1", "error": {"code": "internal_error", "message": text}}, 3)
+if mode == "deep":
+    sys.stdout.buffer.write(b'{"protocol": "bridge/1", "x": ' + b"[" * 100000)
+    sys.exit(0)
+if mode == "answer-then-hang":
+    # the whole answer is out, then the endpoint hangs (cleanup, a lock): the answer still counts (6.3)
+    sys.stdout.buffer.write(b'{"protocol": "bridge/1", "error": {"code": "bad_request"}}')
+    sys.stdout.buffer.flush()
+    time.sleep(30)
 if mode == "no-protocol":
     answer({"error": {"code": "bad_request"}}, 2)
 if mode == "big":
@@ -168,6 +180,7 @@ def assert_no_text(where: str, blob) -> None:
         else:
             for encoding in ("utf-8", "cp866", "cp1251"):
                 assert text.encode(encoding, errors="ignore") not in bytes(blob), (where, encoding)
+            assert json.dumps(text)[1:-1].encode("ascii") not in bytes(blob), (where, "\\u-escaped")
 
 
 @pytest.fixture
@@ -213,23 +226,25 @@ def _assert_failed_quietly(result, reason: str, caplog, capfdbinary) -> None:
 
 
 def test_cyrillic_round_trips_whatever_the_code_page(place, tmp_path):
-    """The orchestrator runs with a locale and console that are not UTF-8 (ASCII locale and cp866 stdio; on Windows
-    the ANSI code page), the endpoint with a cp866 console: the request arrives as UTF-8 bytes without a BOM, the
+    """The orchestrator runs without UTF-8 mode and with a cp866 console (on Windows its locale is then the ANSI code
+    page, cp1251 or cp1252), the endpoint with a cp866 console: the request arrives as UTF-8 bytes without a BOM, the
     answer comes back whole, the store path with spaces and Cyrillic arrives as one argument, and once."""
     request = _request()
     spec = tmp_path / "spec.json"
     spec.write_bytes(json.dumps({"argv": _endpoint_argv(place, "echo"), "request": request}).encode("ascii"))
     (place / "driver.py").write_text(DRIVER, encoding="utf-8")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHONUTF8", "LC_", "LANG"))}
-    env.update(PYTHONUTF8="0", PYTHONIOENCODING="cp866", PYTHONCOERCECLOCALE="0", LC_ALL="C", LANG="C")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONUTF8"}
+    env.update(PYTHONUTF8="0", PYTHONIOENCODING="cp866")
     out = tmp_path / "out.json"
     done = subprocess.run([sys.executable, "-X", "utf8=0", str(place / "driver.py"), str(ROOT), str(spec), str(out)],
                           stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=120)
     assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
     result = json.loads(out.read_bytes())
-    # the conditions are real: neither the orchestrator's locale nor its console is UTF-8
-    assert result["locale"].lower().replace("-", "") not in ("utf8", "utf8mb4"), result["locale"]
+    # the conditions are real: the console is cp866 and, on Windows, the locale is not UTF-8 (a Linux locale is left
+    # as it is: one that is not UTF-8 there cannot even hold the Cyrillic path of the endpoint)
     assert result["stdout"] == "cp866"
+    if os.name == "nt":
+        assert result["locale"].lower().replace("-", "") != "utf8", "Windows set to UTF-8 as its ANSI code page"
 
     assert (result["type"], result["exit_code"]) == ("Answer", 0), result
     assert result["document"]["echo"] == request
@@ -369,10 +384,12 @@ def test_06b_through_ssh_no_answer_is_transport_failed(place, monkeypatch, mode,
 @pytest.mark.parametrize(("mode", "reason"), [("garbage", "bad_answer"), ("empty", "no_answer"),
                                               ("error-garbage", "bad_answer"), ("no-protocol", "bad_answer"),
                                               ("not-bridge", "bad_answer"), ("bad-error", "bad_answer"),
-                                              ("big", "too_large")])
+                                              ("error-text", "bad_answer"), ("error-message", "bad_answer"),
+                                              ("deep", "bad_answer"), ("big", "too_large")])
 def test_a_broken_answer_is_transport_failed(place, mode, reason, caplog, capfdbinary):
     """No complete bridge/1 object on stdout (nothing, a truncated document, no or a foreign protocol, an error
-    without a code, more than 8 MiB), whatever the exit status: no answer, so the outcome is unknown (`sent`), not success."""
+    without a code or not in the form of 6.1 — free text as its code, a message beside it: answers are codes, never
+    text —, nesting too deep to parse, more than 8 MiB), whatever the exit status: no answer, so the outcome is unknown (`sent`), not success."""
     result = transport.call(transport.Local(_endpoint_argv(place, mode)), _request(), timeout=60)
     _assert_failed_quietly(result, reason, caplog, capfdbinary)
     assert _calls(place) == [mode]
@@ -381,6 +398,31 @@ def test_a_broken_answer_is_transport_failed(place, mode, reason, caplog, capfdb
 def test_a_launcher_that_does_not_exist_is_transport_failed(place, caplog, capfdbinary):
     result = transport.call(transport.Local((str(place / "нет такого.exe"), "endpoint")), _request(), timeout=60)
     _assert_failed_quietly(result, "launch_failed", caplog, capfdbinary)
+
+
+def test_an_answer_complete_before_the_timeout_counts(place):
+    """The endpoint wrote its whole answer and then hung: at the timeout the tree goes, and the answer it gave is
+    still its answer (6.3: stdout first), not a lost one that would leave the operations `sent`."""
+    started = time.monotonic()
+    result = transport.call(transport.Local(_endpoint_argv(place, "answer-then-hang")), _request(), timeout=2)
+    assert time.monotonic() - started < 12
+    assert isinstance(result, transport.Answer), result
+    assert result.error == "bad_request"
+    assert _calls(place) == ["answer-then-hang"]
+
+
+def test_a_lone_surrogate_is_refused_without_the_text(place):
+    """A request that cannot be UTF-8 (a lone surrogate in a text) is the orchestrator's error: refused before
+    anything starts, and the exception carries no part of the request (UnicodeEncodeError would hold all of it)."""
+    request = _request()
+    request["ops"][1]["revision"]["content"] = TEXT + "\ud800"
+    with pytest.raises(ValueError) as refused:
+        transport.call(transport.Local(_endpoint_argv(place, "echo")), request, timeout=60)
+    error = refused.value
+    assert type(error) is ValueError
+    assert error.__cause__ is None and error.__context__ is None
+    assert_no_text("exception", repr(error) + str(error) + repr(error.args))
+    assert _calls(place) == []
 
 
 def test_a_request_over_the_limit_is_not_sent(place):

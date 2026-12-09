@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -28,6 +29,7 @@ CONNECT_TIMEOUT = 15  # ssh's own, for the connection (6.3)
 SSH_FAILED = 255  # ssh's exit status for its own errors: refused key, unknown host, no connection
 _REAP = 5.0  # seconds to wait for a killed process tree to let go of its pipes
 
+_CODE = re.compile(r"[a-z][a-z_]{0,63}")  # a result code of 8.7
 _WINDOWS = os.name == "nt"
 
 
@@ -81,7 +83,12 @@ class TransportFailed:
 
 def call(endpoint: Local | Ssh, request: dict, *, timeout: float = DEFAULT_TIMEOUT) -> Answer | TransportFailed:
     """Send *request* to *endpoint* once and return its answer or why there is none."""
-    data = json.dumps(request, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")  # 4.2
+    try:
+        data = json.dumps(request, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")  # 4.2
+    except UnicodeEncodeError:  # a lone surrogate; the exception holds the whole request, text and all
+        data = None
+    if data is None:  # raised here, not inside the except: no chained exception carries the request
+        raise ValueError("bridge request is not valid UTF-8 (a lone surrogate)")
     if len(data) > MAX_BYTES:
         raise ValueError(f"bridge request of {len(data)} bytes is over the limit of {MAX_BYTES}")
     argv = endpoint.argv() if isinstance(endpoint, Ssh) else list(endpoint.argv)
@@ -91,25 +98,26 @@ def call(endpoint: Local | Ssh, request: dict, *, timeout: float = DEFAULT_TIMEO
     except OSError:
         return TransportFailed("launch_failed")
     try:
-        out = _exchange(proc, data, timeout)
+        out, timed_out = _exchange(proc, data, timeout)
     except BaseException:
         _kill_tree(proc)
         raise
-    if out is None:
+    document = None if len(out) > MAX_BYTES else _document(bytes(out))
+    if document is not None:  # stdout first: a whole answer counts, even one followed by a hang (6.3)
+        return Answer(proc.returncode, document)
+    if timed_out:
         return TransportFailed("timeout")
     if len(out) > MAX_BYTES:
         return TransportFailed("too_large")
-    document = _document(bytes(out))
-    if document is not None:
-        return Answer(proc.returncode, document)
     if isinstance(endpoint, Ssh) and proc.returncode == SSH_FAILED:
         return TransportFailed("ssh_failed")
     return TransportFailed("bad_answer" if out.strip() else "no_answer")
 
 
-def _exchange(proc: subprocess.Popen, data: bytes, timeout: float) -> bytearray | None:
+def _exchange(proc: subprocess.Popen, data: bytes, timeout: float) -> tuple[bytearray, bool]:
     """Write the request and read the answer in threads of their own, so a child that stops reading or a grandchild
-    that keeps the pipe open cannot hold the call past *timeout*. None: the time ran out and the tree was killed."""
+    that keeps the pipe open cannot hold the call past *timeout*. Returns what stdout gave and whether the time ran
+    out (the tree was killed then)."""
     out = bytearray()
 
     def write() -> None:
@@ -137,13 +145,13 @@ def _exchange(proc: subprocess.Popen, data: bytes, timeout: float) -> bytearray 
     except subprocess.TimeoutExpired:
         _kill_tree(proc)
         threads[1].join(_REAP)
-        return None
+        return out, True
     threads[1].join(max(0.0, deadline - time.monotonic()))
     if threads[1].is_alive():  # the endpoint exited but something it started still holds its stdout
         _kill_tree(proc)
         threads[1].join(_REAP)
-        return None
-    return out
+        return out, True
+    return out, False
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
@@ -170,17 +178,20 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 
 def _document(raw: bytes) -> dict | None:
-    """The answer as a bridge/1 object, or None: not UTF-8, a BOM, not one JSON object, NaN or Infinity, no
-    `"protocol": "bridge/1"`, or an `error` without a code."""
+    """The answer as a bridge/1 object, or None: not UTF-8, a BOM, not one JSON object, NaN or Infinity, nesting too
+    deep, no `"protocol": "bridge/1"`, or an error answer not exactly `{"protocol", "error": {"code"}}` with a code
+    that is a code (answers are codes, never text: section 2, rule 3)."""
     try:
         document = json.loads(raw.decode("utf-8"), parse_constant=_no_constant)
-    except ValueError:  # UnicodeDecodeError and JSONDecodeError (a BOM too) are ValueErrors
+    except (ValueError, RecursionError):  # UnicodeDecodeError and JSONDecodeError (a BOM too) are ValueErrors
         return None
     if not isinstance(document, dict) or document.get("protocol") != "bridge/1":
         return None
     if "error" in document:
         error = document["error"]
-        if not (isinstance(error, dict) and isinstance(error.get("code"), str)):
+        if set(document) != {"protocol", "error"} or not isinstance(error, dict) or set(error) != {"code"}:
+            return None
+        if not (isinstance(error["code"], str) and _CODE.fullmatch(error["code"])):
             return None
     return document
 
