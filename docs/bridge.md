@@ -78,7 +78,7 @@ The words **must**, **must not**, **should** and **may** are normative.
 
 ### 3.1 `base_id`, and the first contact with a store
 
-Neither plugin has a store identity today (checked against holomem 0.13.1 and holographic 0.46.0: `meta` holds
+Neither plugin has a store identity today (checked against holomem 0.13.1 and holographic 0.47.1: `meta` holds
 `schema_version`, `history_schema`, `entity_rules`, `hrr_dim`, `tombstone_key`, and on Hermes `graph_backfilled`; see
 `tests/fixtures/bridge/schema-*.json`). `bridge/1` adds the meta key **`bridge_store_id`**: 32 lowercase hex
 characters from a CSPRNG. Per pair a store also keeps `bridge_epoch:<pair>` and `bridge_generation:<pair>`; a store
@@ -824,8 +824,8 @@ Examples: `messages/export-promote-request.json`, `promote-add-*.json`, `promote
   check (T-PRIV-02).
 - Ordinary actions on a received fact in the DM (change, add of a related fact, automatic extraction from the
   conversation about it) write to the received store, not the shared one (T-PRIV-04).
-- The received store has embeddings and the spare embedding route **off** and no external rerank in v1: local text
-  search only (T-PRIV-05).
+- The received store has embeddings, the spare embedding route and the reserve model (0.47.0) **off** and no external
+  rerank in v1: local text search only (T-PRIV-05).
 - The output of ordinary tools and of importers is never reused by the bridge (it may hold text) (T-PRIV-06).
 - Questions about a similar fact are shown in the permitted context of its own store; the orchestrator gets codes and
   addresses.
