@@ -14,6 +14,7 @@ The wire (JSON parsing, header fields, exit codes) is phase F2: here a request a
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -169,9 +170,48 @@ def _receipts_ready(store) -> bool:
     return bool(store.read("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bridge_receipts'"))
 
 
+@contextlib.contextmanager
+def _one_snapshot(store):
+    """Every read in the block sees one state of the file: a read transaction (or the write transaction it runs in),
+    so another process's write between two reads cannot mix two versions into one answer."""
+    with store._lock:
+        if store._conn.in_transaction:
+            yield
+            return
+        store._conn.execute("BEGIN")
+        try:
+            yield
+        finally:
+            if store._conn.in_transaction:
+                store._conn.execute("ROLLBACK")
+
+
+def _key(store) -> bytes:
+    """The store's tombstone key, read only: a read path must not create it (2.7). A store without one has no history
+    yet, and nothing of the bridge to read."""
+    value = _meta(store, "tombstone_key")
+    if value is None:
+        from .engine.history import HistoryUnavailable
+
+        raise HistoryUnavailable("this store has no history yet")
+    return bytes.fromhex(value)
+
+
+def _digest(store, text: str) -> str:
+    """The store's digest of *text* (4.3), as its tombstones are written, without creating the key."""
+    from .engine.history import normalize
+
+    return hmac.new(_key(store), normalize(text).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
 def header(store, pair: str) -> dict:
     """Read only: base_id (None before identify), epoch and generation of *pair* (0 for a store that never took part)
     and last_op, the newest receipt of the pair here (None)."""
+    with _one_snapshot(store):
+        return _header(store, pair)
+
+
+def _header(store, pair: str) -> dict:
     last = None
     if _receipts_ready(store):
         rows = store.read("SELECT op_id FROM bridge_receipts WHERE pair = ? ORDER BY rowid DESC LIMIT 1", (pair,))
@@ -194,13 +234,13 @@ def identify(store, pair: str) -> dict:
 
 # -- the target's state ----------------------------------------------------------------------------------------------
 
-def revision_of(store, fact_id: int) -> tuple[dict, list[str]] | None:
+def revision_of(store, fact_id: int, head=None) -> tuple[dict, list[str]] | None:
     """(revision, entity keys) of the fact's head — current or ended — as docs/bridge.md 4.1 transfers it; None for
-    a fact that has no such head (forgotten, merged into another)."""
+    a fact that has no such head (forgotten, merged into another). *head*: the head row already read."""
     from .engine.entity_names import entity_key
     from .tools import split_tags
 
-    head = store._head_version(fact_id)
+    head = store._head_version(fact_id) if head is None else head
     if head is None or head["status"] not in ("current", "ended"):
         return None
     names: list[tuple[str, str]] = []
@@ -234,10 +274,10 @@ def state(store, fact_id: int, *, digests: bool = False) -> dict:
         if into is not None:
             found["into"] = f"{_meta(store, STORE_ID_KEY)}:{int(into['into_fact_id'])}"
         return found
-    rev, keys = revision_of(store, fact_id)
+    rev, keys = revision_of(store, fact_id, head)
     return {"fact_id": fact_id, "version_id": int(head["version_id"]),
-            "fingerprint": fingerprint(store._tombstone_key(), rev, keys), "status": head["status"],
-            "digest": store.digest(head["content"]), "group": sorted(store._merge_group(fact_id))}
+            "fingerprint": fingerprint(_key(store), rev, keys), "status": head["status"],
+            "digest": _digest(store, head["content"]), "group": sorted(store._merge_group(fact_id))}
 
 
 def compare(store, fact_id: int, rev: dict) -> str:
@@ -247,7 +287,7 @@ def compare(store, fact_id: int, rev: dict) -> str:
     if own is None:
         return "different"
     mine, keys = own
-    key = store._tombstone_key()
+    key = _key(store)
     if fingerprint(key, {**rev, "entities": mine["entities"]}, keys) == fingerprint(key, mine, keys):
         return "same"
     return "same_core" if core_fingerprint(key, rev) == core_fingerprint(key, mine) else "different"
@@ -255,25 +295,27 @@ def compare(store, fact_id: int, rev: dict) -> str:
 
 def lookup(store, items: list[dict]) -> list[dict]:
     """Read only (8.2): `{op_id}` → the receipt's kind, result and target after the operation (None: no receipt) and
-    the target now; `{target}` → its state; `{target, compare}` → also the comparison with the revision."""
-    out = []
-    for item in items:
-        if "op_id" in item:
-            found = _receipt(store, item["op_id"])
-            answer: dict = {"op_id": item["op_id"], "receipt": None}
-            if found is not None:
-                answer["receipt"] = {"kind": found["kind"], "result": found["result"]}
-                if found["target_fact_id"] is not None:
-                    answer["receipt"]["target"] = _snapshot(found)
-                    answer["target_now"] = state(store, int(found["target_fact_id"]))
-            out.append(answer)
-            continue
-        target = int(item["target"])
-        answer = {"target": target, "state": state(store, target, digests=True)}
-        if "compare" in item:
-            answer["compare"] = compare(store, target, item["compare"])
-        out.append(answer)
-    return out
+    the target now; `{target}` → its state; `{target, compare}` → also the comparison with the revision. All items
+    are read in one snapshot."""
+    with _one_snapshot(store):
+        return [_lookup_item(store, item) for item in items]
+
+
+def _lookup_item(store, item: dict) -> dict:
+    if "op_id" in item:
+        found = _receipt(store, item["op_id"])
+        answer: dict = {"op_id": item["op_id"], "receipt": None}
+        if found is not None:
+            answer["receipt"] = {"kind": found["kind"], "result": found["result"]}
+            if found["target_fact_id"] is not None:
+                answer["receipt"]["target"] = _snapshot(found)
+                answer["target_now"] = state(store, int(found["target_fact_id"]))
+        return answer
+    target = int(item["target"])
+    answer = {"target": target, "state": state(store, target, digests=True)}
+    if "compare" in item:
+        answer["compare"] = compare(store, target, item["compare"])
+    return answer
 
 
 def _receipt(store, op_id_: str) -> dict | None:
@@ -285,8 +327,10 @@ def _receipt(store, op_id_: str) -> dict | None:
 
 def _snapshot(receipt: dict) -> dict:
     """The target as the operation left it (the receipt's *_after columns): the agreed state after a lost answer."""
+    group = receipt["target_group_after"]
     snap = {"fact_id": receipt["target_fact_id"], "version_id": receipt["target_version_after"],
-            "fingerprint": receipt["target_fp_after"], "status": receipt["target_status_after"]}
+            "fingerprint": receipt["target_fp_after"], "status": receipt["target_status_after"],
+            "digest": receipt["target_digest_after"], "group": None if group is None else json.loads(group)}
     return {k: v for k, v in snap.items() if v is not None}
 
 
@@ -320,11 +364,15 @@ class Receiver:
         with store._lock:
             if _meta(store, STORE_ID_KEY) != self.dst_base:  # before any write: another file is not written to
                 return {"op_id": oid, "result": "wrong_store"}
+            if kind == "link":  # a text an older release changed in place becomes its version first, in a transaction
+                store.require_history()  # of its own (as the store's `expecting`): the link itself writes only its
+                with store._tx():  # receipt
+                    store._reconcile_history()
             with store._tx():
                 found = self.receipt(oid)
                 if found is not None:
                     return self._repeat(found)
-                head = header(store, self.pair)
+                head = _header(store, self.pair)
                 if kind == "begin_run":
                     return self._begin_run(op, head)
                 if self.generation != head["generation"]:
@@ -374,12 +422,20 @@ class Receiver:
         from .engine.screen import _fact_problem
         from .tools import _PERSON, join_tags, keywords, write_problem
 
+        from .engine.history import parse_day
+
         store, rev = self.store, op["revision"]
-        if rev.get("status", "current") != "current":
-            raise ValueError("an ended revision is added in phase F2")
         content = (rev.get("content") or "").strip()
         if not content:
             raise ValueError("a revision needs its text")
+        end = None
+        if rev.get("status", "current") == "ended":  # an approved fact that ended before it was first sent
+            end = parse_day(rev.get("valid_to"), field="valid_to", today=store.today())
+            start = parse_day(rev.get("valid_from"), field="valid_from", today=store.today())
+            if end is None or (start and end <= start):
+                raise ValueError("an ended revision needs a valid_to after its valid_from")
+        elif rev.get("status", "current") != "current":
+            raise ValueError("a revision is current or ended")
         existing = store._one("SELECT fact_id FROM facts WHERE content = ?", (content,))
         if existing is not None:  # the same text is a current fact here: the orchestrator links it
             fact_id = int(existing["fact_id"])
@@ -401,31 +457,24 @@ class Receiver:
             source={"via": "bridge", "platform": self.src_side, "session_id": op["op_id"], "origin": origin or ""})
         if not created:  # checked above in this transaction: cannot happen
             raise RuntimeError("bridge add found the text it had just not found")
+        if end is not None:  # closed as the source closed it, in the same transaction (end_fact's own step)
+            store._end(store._one("SELECT * FROM facts WHERE fact_id = ?", (fact_id,)), store._current_version(fact_id),
+                       end, bool(rev.get("valid_to_exact", True)))
         return "added", fact_id, None
 
     def _link(self, op: dict) -> tuple[str, int | None, int | None]:
-        """No write but the receipt: the target is named as the copy of the source's fact (kind=foreign). The target
-        must be as `expect` says — version through the store's own `expecting`, fingerprint and status beside it —
-        and say exactly the revision's text. No confirmation, no names, no new version."""
-        from .engine.history import ChangedSince
-
+        """No write but the receipt: the target is named as the copy of the source's fact (kind=foreign). First the
+        whole `expect` (8.6): the head's version id, as the store's `expecting` compares it (history reconciled before
+        the transaction), then fingerprint and status; a target gone or merged is not in it either: `changed_since`
+        with its state. Then the text, exactly: `not_same_text`. No confirmation, no names, no new version."""
         store, target, expect = self.store, int(op["target"]), op["expect"]
         head = store._head_version(target)
         before = int(head["version_id"]) if head is not None else None
-        if head is None:
-            return ("target_forgotten" if store.read("SELECT 1 FROM forgotten WHERE fact_id = ?", (target,))
-                    else "changed_since"), target, None
-        if head["status"] == "merged":
-            return "target_merged", target, before
-        try:
-            with store.expecting({target: int(expect["version_id"])}):
-                now = state(store, target)
-        except ChangedSince:
+        now = state(store, target)
+        seen = (int(expect["fact_id"]), int(expect["version_id"]), expect["fingerprint"], expect["status"])
+        if seen != (target, now.get("version_id"), now.get("fingerprint"), now.get("status")):
             return "changed_since", target, before
-        if int(expect["fact_id"]) != target or (now["fingerprint"], now["status"]) != (expect["fingerprint"],
-                                                                                      expect["status"]):
-            return "changed_since", target, before
-        if head["content"] != (op["revision"].get("content") or "").strip():
+        if head["content"] != op["revision"].get("content"):
             return "not_same_text", target, before
         return "linked", target, before
 
@@ -435,7 +484,8 @@ class Receiver:
         if found["target_fact_id"] is not None:
             then["target"] = _snapshot(found)
             answer["target"] = state(self.store, int(found["target_fact_id"]))
-        elif found["kind"] == "begin_run":  # what it set, and where the store stands now
-            head = header(self.store, self.pair)
-            answer.update(epoch=head["epoch"], generation=head["generation"])
+        elif found["kind"] == "begin_run":  # the generation it ran in, and where the store stands now (the epoch it
+            head = _header(self.store, self.pair)  # set is in its op_id, which the orchestrator made)
+            then["generation"] = found["generation"]
+            answer["now"] = {"epoch": head["epoch"], "generation": head["generation"]}
         return answer
