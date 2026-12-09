@@ -226,6 +226,8 @@ def messages() -> dict:
     after = {"add": state(DST, 31, 40, r12), "link": t8, "change": state(DST, 7, 41, r9b),
              "correct": state(DST, 6, 42, r10b), "end": state(DST, 3, 3, ended(r3)), "resume": state(DST, 5, 43, r5),
              "revert": state(DST, 2, 20, r11a)}
+    # the add's target as its receipt keeps it (every *_after column, 8.4): what a repeat and a lookup by op_id give
+    agreed_add = {**after["add"], "digest": digest(DST, r12["content"]), "group": []}
     codes = {"add": "added", "link": "linked", "change": "changed", "correct": "corrected", "end": "ended",
              "resume": "resumed", "revert": "reverted"}
     results = [{"op_id": ops[0][1]["op_id"], "result": "epoch", "epoch": 7, "generation": GEN}]
@@ -247,14 +249,14 @@ def messages() -> dict:
     m["apply-refusals"] = {"protocol": P, "side": "holomem", "base_id": DST, "epoch": 7, "generation": GEN, "results": [
         {"op_id": write_op(SRC, DST, 100 + i, 100 + i, s(rev(f"Marker r{i:02d}: refused test fact.")), "add", None),
          "result": code} for i, code in enumerate(refusals)] + [
-        {"op_id": ops[1][1]["op_id"], "result": "repeat", "then": {"result": "added", "target": after["add"]},
+        {"op_id": ops[1][1]["op_id"], "result": "repeat", "then": {"result": "added", "target": agreed_add},
          "target": {**after["add"], "digest": digest(DST, r12["content"]), "group": []}}]}
 
     m["lookup-request"] = {"protocol": P, "op": "lookup", "pair": "p1", "store": DST, "items": [
         {"op_id": ops[1][1]["op_id"]}, {"target": 31}, {"target": 7, "compare": r9b}, {"target": 9}, {"target": 77}]}
     m["lookup-answer"] = {"protocol": P, "side": "holomem", "base_id": DST, "epoch": 7, "generation": GEN,
                           "last_op": ops[-1][1]["op_id"], "items": [
-        {"op_id": ops[1][1]["op_id"], "receipt": {"kind": "add", "result": "added", "target": after["add"]},
+        {"op_id": ops[1][1]["op_id"], "receipt": {"kind": "add", "result": "added", "target": agreed_add},
          "target_now": {**after["add"], "digest": digest(DST, r12["content"]), "group": []}},
         {"target": 31, "state": {**after["add"], "digest": digest(DST, r12["content"]), "group": []}},
         {"target": 7, "state": {**after["change"], "digest": digest(DST, r9b["content"]), "group": []},

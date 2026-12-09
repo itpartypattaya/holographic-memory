@@ -294,6 +294,22 @@ def test_lookup_answers_each_item():
             assert ("compare" in got) == ("compare" in item)
 
 
+def test_the_agreed_snapshot_is_the_whole_receipt():
+    """A repeat's `then.target` and a lookup's `receipt.target` are the target as the operation left it: every
+    `*_after` column of its receipt (8.4: the agreed state after a lost answer), the digest and the merge group too —
+    the digest is what a later tombstone is matched against (12.1). Both plugins answer so (F1)."""
+    row = _msg("receipt-row")
+    whole = {"fact_id": row["target_fact_id"], "version_id": row["target_version_after"],
+             "fingerprint": row["target_fp_after"], "status": row["target_status_after"],
+             "digest": row["target_digest_after"], "group": json.loads(row["target_group_after"])}
+    lookup = next(i for i in _msg("lookup-answer")["items"] if i.get("op_id") == row["op_id"])
+    assert lookup["receipt"]["target"] == whole
+    repeats = [r for name in ("apply-answer", "apply-refusals") for r in _msg(name)["results"]
+               if r["result"] == "repeat" and r["op_id"] == row["op_id"]]
+    assert repeats
+    assert all(r["then"]["target"] == whole for r in repeats)
+
+
 def test_receipt_row_has_the_columns_of_the_spec():
     ddl = SPEC[SPEC.index("CREATE TABLE IF NOT EXISTS bridge_receipts ("):]
     ddl = ddl[:ddl.index(");")]
