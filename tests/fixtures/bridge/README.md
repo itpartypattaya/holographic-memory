@@ -5,14 +5,18 @@ invented marker ("Marker 7f3a: …"), so a test can search for its bytes in plac
 
 | File | What it is | How it was made |
 |---|---|---|
-| `schema-holomem.json` | the schema of an empty store made by holographic-memory's own migration | `scripts/bridge_schema_snapshot.py holomem …` |
-| `schema-hermes.json` | the same for holographic (Hermes) | `scripts/bridge_schema_snapshot.py hermes … <plugin checkout> <hermes-agent checkout>`, run with the Python of the Hermes venv |
-| `vectors.json` | fingerprints, digests and `op_id`s from fixed test keys (sections 4.2, 4.3, 8.4) | `scripts/bridge_vectors.py` |
-| `messages/*.json` | one valid example of each request and answer; `op_id`s of `add` and `end` in `apply-request.json` follow the formula with the test pair key | written from `vectors.json` |
-| `dirty/*` | inputs an endpoint must refuse with `bad_request` / `unknown_field` / `unknown_op` / `protocol_mismatch`, writing nothing and echoing nothing; `control-valid.json` is the same request clean and must be accepted | written once; LF only (a checkout that turns LF into CRLF leaves each of them invalid for the same reason) |
+| `schema-holomem.json` | the schema of an empty store made by holographic-memory's own migration: tables, indexes and triggers with their definitions, meta keys | `scripts/bridge_schema_snapshot.py holomem …` |
+| `schema-hermes.json` | the same for holographic (Hermes) | `scripts/bridge_schema_snapshot.py hermes … <plugin tree> <hermes-agent checkout>`, run with the Python of the Hermes venv on the tree of the release (`git archive <tag>`) |
+| `vectors.json` | fingerprints, core fingerprints, digests and `op_id`s from fixed test keys (sections 4.2, 4.3, 8.5), with the exact bytes hashed and the cases that tell readings apart | `scripts/bridge_vectors.py` |
+| `messages/*.json` | one consistent run: `identify`, `export` (and its promote form), `apply` with one operation of every kind a source sends, its answer, refusals, `lookup`, the three promote steps, a forget carried back to the source, an error, a receipt row | `scripts/bridge_vectors.py` |
+| `dirty/*` | `control-valid.json` and inputs made from it by one defect each; section 6.1 gives each its code | `scripts/bridge_vectors.py`; LF only |
 
-Schemas were taken from holographic-memory 0.13.1 and holographic 0.46.0 (commit `f4e17a6`), both with SQLite 3.53.1 (holomem
-under Python 3.12 through uv, Hermes under its venv's Python 3.11). `tests/test_bridge_fixtures.py` makes an empty store with
-the current holographic-memory and fails when its schema no longer matches `schema-holomem.json`: a migration changed,
-so regenerate the fixture (and read section 3.4 of the specification again). The Hermes schema is checked on that
-plugin's side.
+Schemas were taken from holographic-memory 0.13.1 and holographic 0.46.0 (commit `f4e17a6`), both with SQLite 3.53.1
+(holomem under Python 3.12 through uv, Hermes under its venv's Python 3.11).
+
+`tests/test_bridge_fixtures.py` checks them without trusting the scripts: it builds an empty store with the current
+holographic-memory and compares the schema whole; recomputes every hash from the test keys by the formulas of the
+specification; checks each message's fields against sections 7–8, each answer against its request and each result
+against the codes of 8.7; and undoes each dirty file's one defect to get the control request back byte for byte. A
+migration that changes the schema makes it fail until the fixture is taken again. The Hermes schema is compared the
+same way by that plugin's copy of the test (phase F1).

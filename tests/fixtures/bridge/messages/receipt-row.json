@@ -11,7 +11,11 @@
  "target_fact_id": 31,
  "target_version_before": null,
  "target_version_after": 40,
- "target_fp_after": "f1:7777777777777777777777777777777777777777777777777777777777777777",
+ "target_fp_after": "f1:4026ee2c88db37beaefb5f60f0246f80760a72da54acd162c957980f5ed6c8d2",
+ "target_status_after": "current",
+ "target_digest_after": "093f22d8ded33756d15b2b229cb6f90dfbb681e27be58656a7a50efab9a3f50c",
+ "target_group_after": "[]",
+ "peer": null,
  "result": "added",
  "flags": "",
  "at": "2026-12-10 10:00:00"

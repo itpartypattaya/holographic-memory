@@ -4,8 +4,8 @@
     python scripts/bridge_schema_snapshot.py hermes <out.json> <hermes-plugin-holographic checkout> <hermes-agent checkout>
 
 Opens a new file in a temporary folder through the plugin's MemoryStore (migrate=True: what a writer does on its
-first open), then reads it back with plain sqlite3: every table with its columns, the indexes and triggers, and the
-meta keys. Secret or random values (tombstone_key) are written as their shape, not their value. Nothing is read from
+first open), then reads it back with plain sqlite3: every table with its definition and columns, every index and
+trigger with its definition, and the meta keys; only the shadow tables of FTS5 virtual tables are left out. Secret or random values (tombstone_key) are written as their shape, not their value. Nothing is read from
 a real store; the temporary folder is removed. Run with the interpreter that has the plugin's dependencies (numpy).
 Read-only towards both repositories: hermes-plugin-holographic is imported, not changed.
 """
@@ -46,6 +46,14 @@ def _open_hermes(db: Path, plugin: Path, core: Path) -> tuple[str, str]:
     return "hermes-plugin-holographic", version.group(1)
 
 
+# The shadow tables FTS5 keeps for a virtual table <name>: an implementation detail of SQLite, not of the plugin.
+_FTS5_SHADOWS = ("_data", "_idx", "_content", "_docsize", "_config")
+
+
+def _sql(text) -> str | None:
+    return " ".join(text.split()) if text else None
+
+
 def snapshot(db: Path) -> dict:
     conn = sqlite3.connect(db)
     conn.row_factory = sqlite3.Row
@@ -53,21 +61,24 @@ def snapshot(db: Path) -> dict:
         objects = conn.execute("SELECT type, name, tbl_name, sql FROM sqlite_master "
                                "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").fetchall()
         tables, virtual, indexes, triggers = {}, {}, {}, {}
-        shadow = {o["name"] for o in objects if o["type"] == "table" and o["sql"] and "VIRTUAL TABLE" in o["sql"].upper()}
+        fts5 = {o["name"] for o in objects if o["type"] == "table" and o["sql"]
+                and o["sql"].upper().startswith("CREATE VIRTUAL TABLE") and "USING FTS5" in o["sql"].upper()}
+        shadows = {v + suffix for v in fts5 for suffix in _FTS5_SHADOWS}
         for o in objects:
             if o["type"] == "table":
-                if o["name"] in shadow:
-                    virtual[o["name"]] = " ".join(o["sql"].split())
+                if o["name"] in shadows:
                     continue
-                if any(o["name"].startswith(v + "_") for v in shadow):
-                    continue  # FTS5 shadow tables: an implementation detail of the virtual table
+                if o["sql"] and o["sql"].upper().startswith("CREATE VIRTUAL TABLE"):
+                    virtual[o["name"]] = _sql(o["sql"])
+                    continue
                 cols = conn.execute(f"PRAGMA table_info('{o['name']}')").fetchall()
-                tables[o["name"]] = [{"name": c["name"], "type": c["type"], "notnull": bool(c["notnull"]),
-                                      "default": c["dflt_value"], "pk": c["pk"]} for c in cols]
+                tables[o["name"]] = {"sql": _sql(o["sql"]),
+                                     "columns": [{"name": c["name"], "type": c["type"], "notnull": bool(c["notnull"]),
+                                                  "default": c["dflt_value"], "pk": c["pk"]} for c in cols]}
             elif o["type"] == "index":
-                indexes[o["name"]] = {"table": o["tbl_name"], "sql": " ".join((o["sql"] or "").split()) or None}
+                indexes[o["name"]] = {"table": o["tbl_name"], "sql": _sql(o["sql"])}
             elif o["type"] == "trigger":
-                triggers[o["name"]] = o["tbl_name"]
+                triggers[o["name"]] = {"table": o["tbl_name"], "sql": _sql(o["sql"])}
         meta = {}
         for r in conn.execute("SELECT key, value FROM meta ORDER BY key"):
             meta[r["key"]] = f"<{_MASK[r['key']]}>" if r["key"] in _MASK else r["value"]
