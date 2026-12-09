@@ -16,7 +16,9 @@ closes, or a non-empty file nothing could be read from ("format not recognized":
 rest is imported and the exit code is 1.
 
 Every candidate goes through the engine's write screen (an instruction or a credential is not stored), longer than 400
-characters or shorter than the engine's floor is skipped, a text already stored or nearly so is skipped. Imported facts
+characters or shorter than the engine's floor is skipped, a text already stored or nearly so is skipped, and so is a
+text the person asked to forget or one a fact no longer says (changed, ended, corrected): the note outlives them on
+disk, and importing it again must not bring them back (2026-12-10). Imported facts
 start below hand-added ones (``default_trust - 0.1``) with the source ``import``; nothing is deleted from the client.
 """
 from __future__ import annotations
@@ -163,7 +165,8 @@ def import_candidates(candidates: list[Candidate], client: str, *, dry_run: bool
     if memory is None:
         print("memory is off: " + ("; ".join(cfg.problems) or "no database in this scope"), file=out)
         return {"error": "memory off"}
-    counts = {"added": 0, "exists": 0, "too_long": 0, "too_short": 0, "refused": 0, "similar": 0}
+    counts = {"added": 0, "exists": 0, "too_long": 0, "too_short": 0, "refused": 0, "similar": 0, "forgotten": 0,
+              "older": 0}
     trust = max(0.0, cfg.default_trust - 0.1)
     seen: set[str] = set()
     try:
@@ -182,6 +185,17 @@ def import_candidates(candidates: list[Candidate], client: str, *, dry_run: bool
                 counts["exists"] += 1
                 continue
             seen.add(text)
+            # The client's note outlives the fact (2026-12-10): a text the person asked to forget, one the fact no
+            # longer says (it changed, it ended) or one corrected as wrong is not brought back; as auto-extraction.
+            if memory.store.forgotten_match(text):
+                counts["forgotten"] += 1
+                continue
+            if memory.store.merged_match(text):
+                counts["exists"] += 1
+                continue
+            if memory.store.past_version(text, statuses=("changed", "ended", "corrected")):
+                counts["older"] += 1
+                continue
             if memory.retriever.near_duplicate(text) is not None:
                 counts["similar"] += 1
                 continue
@@ -196,7 +210,8 @@ def import_candidates(candidates: list[Candidate], client: str, *, dry_run: bool
         memory.close()
     verb = "would add" if dry_run else "added"
     print(f"{verb} {counts['added']}; already stored {counts['exists']}; nearly the same as a stored fact "
-          f"{counts['similar']}; refused by the screen {counts['refused']}; too long {counts['too_long']}; too short "
+          f"{counts['similar']}; forgotten before {counts['forgotten']}; an older or corrected text of a fact "
+          f"{counts['older']}; refused by the screen {counts['refused']}; too long {counts['too_long']}; too short "
           f"{counts['too_short']}", file=out)
     return counts
 

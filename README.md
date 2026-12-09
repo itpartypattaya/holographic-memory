@@ -159,6 +159,8 @@ Claude Code's notes become one fact each (the note, not its **Why:** / **How to 
 the preference and tip bullets are taken; its last section, "What's in Memory", is an index of past tasks (keywords,
 `desc:`, `learnings:`) and is skipped. Without `--dry-run` the facts are stored at trust 0.4 (below facts you add by
 hand), screened like any other write; a text already stored, or nearly, is skipped, so running it twice adds nothing.
+A note outlives what you did to its fact: a text you asked to forget, or one the fact no longer says (it changed,
+ended or was corrected), is skipped too and counted in the summary.
 The agents' own memory files are not changed.
 
 ### Other agents
@@ -207,7 +209,7 @@ Questions and problems: [issues](https://github.com/itpartypattaya/holographic-m
 
 | Tool | What it does |
 |------|--------------|
-| `memory_add` | store one short standalone sentence; `entities` for one-word names, `keywords` for words someone might ask with (up to 12 of 40 characters; `keywords_dropped` in the answer names any not kept, here and in change, merge and update; a text already stored, merged or past keeps none it did not have), `origin` said / confirmed / inferred. The answer lists similar facts and possible conflicts |
+| `memory_add` | store one short standalone sentence; `entities` for one-word names, `keywords` for words someone might ask with (up to 12 of 40 characters; `keywords_dropped` in the answer names any not kept, here and in change, merge and update; a text already stored, merged or past keeps none it did not have), `origin` said / confirmed / inferred. The answer lists similar facts and possible conflicts, and `forgotten_before` when the text was forgotten earlier (it is stored: the person may have asked to remember it again) |
 | `memory_search` | find facts by words in any word form and language; `as_of` for what held on a day; with search by meaning, also by meaning (`match: "meaning"`); with rescoring, in its order |
 | `memory_probe` / `memory_related` | everything about a person or thing / facts structurally related to it (HRR) |
 | `memory_reason` | facts that involve all of the named people or things |
