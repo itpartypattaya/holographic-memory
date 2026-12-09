@@ -10,6 +10,11 @@ An answer is an answer whatever the exit status (6.3): stdout is read first, and
 3 with an error answer is the endpoint refusing, not the transport failing). Only the absence of an answer is
 `TransportFailed`: the outcome of the operations in flight is unknown, so the journal keeps them `sent`, to be looked
 up by their receipts on the next run (9.5). The transport never retries by itself.
+
+Known limits (6.4), accepted for v1: on Windows a process that outlives a launcher which exited first is not killed at
+a timeout (`taskkill /T` follows children from a live pid; a Job Object would be needed), and a process that holds the
+request pipe without reading it leaves the writing thread blocked until it exits. Either way the call returns no
+later than its timeout plus _REAP seconds, with `transport_failed`.
 """
 from __future__ import annotations
 
