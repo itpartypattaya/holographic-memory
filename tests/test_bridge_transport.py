@@ -70,7 +70,9 @@ if mode == "odd-exit":
     answer({"protocol": "bridge/1", "results": []}, 1)
 if mode == "crash":
     # what a careless endpoint may leave behind: the text in a traceback, on both streams
-    sys.stdout.write("Traceback: " + text + "\n")
+    # bytes, not text: a non-UTF-8 console (cp1252 on CI Windows) would fail the write and leave stdout empty
+    sys.stdout.buffer.write(("Traceback: " + text + "\n").encode("utf-8"))
+    sys.stdout.buffer.flush()
     sys.stderr.write("Traceback (most recent call last): ValueError: " + text + "\n")
     sys.exit(1)
 if mode == "garbage":
