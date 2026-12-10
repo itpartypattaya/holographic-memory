@@ -231,7 +231,7 @@ def setup(args) -> str:
     out += ["", f"{step}. Then, for {names}: holomem bridge sync <pair> --dry-run (reads only, shows the plan), "
             "holomem bridge sync <pair> (a run; schedule it to repeat), holomem bridge check <pair> (how it stands).",
             "   Which facts go and which arriving ones move into your memory is asked by the nightly dream "
-            "(agent-dreaming, the «обмен» / exchange question) or directly: holomem bridge show <pair> "
+            "(agent-dreaming, its fact bridge question, «мост») or directly: holomem bridge show <pair> "
             "[--purpose move], holomem bridge resolve <pair> <batch> <answer>."]
     if direction == "both":
         out += ["   Two pairs: a fact moved from Hermes into your memory can later be offered to go back; answer no."]
