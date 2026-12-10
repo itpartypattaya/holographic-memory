@@ -13,6 +13,7 @@
     holomem bridge pair-add PAIR --config FILE                          (fact bridge: a pair from JSON)
     holomem bridge candidates PAIR [--json] | show PAIR [--purpose send|move] | resolve PAIR BATCH ANSWER...
                                                                         (fact bridge: the owner's answers, local)
+    holomem bridge setup [--layout 1|2 ...] | check PAIR                (fact bridge: set-up commands; a read-only look)
 """
 from __future__ import annotations
 
@@ -82,6 +83,19 @@ def main(argv: list[str] | None = None) -> int:
     show.add_argument("--purpose", choices=["send", "move"], default="send",
                       help="send: facts that may go to the other side; move: inbox facts that may move on into the "
                            "main store")
+    setup = bridge_sub.add_parser("setup", help="print the commands and the pair configuration for this install "
+                                                "(writes nothing; asks when --layout is not given)")
+    setup.add_argument("--layout", choices=["1", "2"],
+                       help="1: Hermes on this computer; 2: Hermes on a server reached by ssh")
+    setup.add_argument("--pair", help="the pair's name (default mia)")
+    setup.add_argument("--direction", choices=["both", "from-hermes", "to-hermes"], default="both",
+                       help="which way facts go (default both: two pairs, <pair>-in and <pair>-out)")
+    setup.add_argument("--hermes-home", help="HERMES_HOME of Hermes (on the server for layout 2)")
+    setup.add_argument("--hermes-python", help="the Python Hermes runs on, full path")
+    setup.add_argument("--hermes-plugin-dir", help="the plugin's folder (default <hermes-home>/plugins/holographic)")
+    setup.add_argument("--host", help="layout 2: the ssh host (an alias of ~/.ssh/config)")
+    bridge_sub.add_parser("check", help="a pair as it stands: stores, roles, versions, epochs, links, rules "
+                                        "(read-only, no fact text)").add_argument("pair")
     res = bridge_sub.add_parser("resolve", help="the owner's answer to a batch show printed")
     res.add_argument("pair")
     res.add_argument("batch_id")

@@ -5,8 +5,10 @@ normative, unsettled facts, see 8.8). Implemented: phase F1 (identity, receipts,
 `lookup`) and phase F2 (the endpoint, `export`, the receiving role and every receiver kind but promote) in both
 holomem and holographic (Hermes); in holomem also phase F6 (the transport), phase F3 (the orchestrator `holomem
 bridge sync|status|rebind`: journal, links, runs, recovery, epochs, the comparison rules, forgets both ways, cleanup)
-and phase F4 (the inbox as a quarantine, promote into the main store). Each rule names the test that holds or will
-hold it (section 15). The same text goes to both plugins' `docs/bridge.md`; the two
+phase F4 (the inbox as a quarantine, promote into the main store), phase F5 (the owner's answers: `holomem bridge
+candidates|show|resolve`, the dream's exchange question) and phase F7 (`holomem bridge setup|check`, the newcomer's
+hint), with the rules of revision 3 (an endpoint writes only into a store meant for it, an end carries no text).
+Each rule names the test that holds or will hold it (section 15). The same text goes to both plugins' `docs/bridge.md`; the two
 plugins share this specification and its fixtures, never code.
 
 Two independent memory plugins keep facts in their own SQLite stores: **holographic-memory** (`holomem`, for Claude

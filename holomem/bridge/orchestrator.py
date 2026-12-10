@@ -1200,6 +1200,10 @@ def main(args) -> int:
         from .approvals import main as approvals_main
 
         return approvals_main(args)
+    if args.bridge_command in ("setup", "check"):
+        from .guide import main as guide_main
+
+        return guide_main(args)
     out = sys.stdout.buffer
     try:
         if args.bridge_command == "pair-add":

@@ -179,35 +179,56 @@ on 31 October 2026:
 | Grok in the browser, X or a messenger | no: a hosted chat reaches only remote MCP servers on the public internet, and holomem is local | no |
 | Other agents with a stdio MCP client (Gemini CLI, Cursor, dot, …) | yes | not supported |
 
-### A Hermes agent's memory: the fact bridge (in progress)
+### Fact bridge: sharing chosen facts with a Hermes agent
 
-From 0.14.0 the package carries the first pieces of `bridge/1` ([`docs/bridge.md`](docs/bridge.md)), a protocol for
-passing chosen facts between this memory and the memory of a [Hermes](https://github.com/NousResearch/hermes-agent)
-agent that runs [hermes-plugin-holographic](https://github.com/itpartypattaya/hermes-plugin-holographic), on this
-computer or over `ssh`. The commands are in place (`holomem bridge pair-add|sync|status|rebind`, and the person's
-answers below); a fact moves only when a pair is set up and `holomem bridge sync` runs.
+What it is for: you have this memory on your computer and a [Hermes](https://github.com/NousResearch/hermes-agent)
+agent (for example a family or work assistant in Telegram) with its own memory, run by
+[hermes-plugin-holographic](https://github.com/itpartypattaya/hermes-plugin-holographic). The bridge lets **chosen**
+facts pass between the two and keeps the copies in step: a change reaches the copy, and so does *forget*, whichever
+side you forget it on. Nothing passes on its own: you approve each fact (or a whole topic) first, and approving is
+not saying the fact is true. The full rules are in [`docs/bridge.md`](docs/bridge.md).
 
-What it is built to do, by the specification:
+**Two set-ups are supported.**
 
-- a fact goes across only after a person approves it, one batch or a standing rule at a time;
-- a change of a passed fact reaches its copy, and so does *forget*, whichever side it is made on;
-- facts that come from Hermes wait in an inbox of their own until a person moves them into the main store;
-- facts that reach Hermes go to a store of their own, shown to their owner in private chats only, with search by
-  meaning and external rescoring off for them;
-- every operation leaves a receipt that holds no fact text, so a repeated or interrupted run writes nothing twice.
+1. Hermes and Claude Code / Codex on this computer.
+2. Hermes on a server (a VPS), Claude Code / Codex on this computer; the computer reaches the server by `ssh` with a
+   key (no password prompt). Hermes on the PC with the agents on a server, or both on one server, is not supported
+   yet.
 
-Done so far: the store side (store identity, receipts, `add`, `link`, `lookup`) in both plugins (holographic 0.48.0)
-and the `ssh`/UTF-8 transport here; two known limits of the transport are in section 6.4 of the specification.
+**How to start**
 
-The person's answers on this computer (phase F5) are local commands, for the review of
-[agent-dreaming](https://github.com/itpartypattaya/agent-dreaming): `holomem bridge candidates <pair> [--json]` counts
-the facts waiting for a decision (no text: addresses and fingerprints only), `holomem bridge show <pair> [--purpose
-send|move]` prints the next batch — at most 10 facts of one topic — with their texts, and `holomem bridge resolve
-<pair> <batch> all | all_but N… | none | never entity NAME | never category` records the answer. *send*: which facts
-of this memory may go to the Hermes agent; *move*: which facts it sent may move from the inbox into this memory,
-asked no earlier than `move_after_days` (7 by default, a setting of the pair) after they arrived. Approving is not
-confirming that a fact is true. Who receives a text at showing: the model provider of the agent that runs the review,
-and that session's history.
+1. `holomem bridge setup` asks where Hermes runs (or takes flags: `--layout 1|2 --hermes-home … --hermes-python …
+   [--host …]`) and prints what to put into Hermes's `config.yaml`, the `ssh` test line for set-up 2, and one JSON
+   file per direction. It writes nothing itself. "Both ways" are two pairs, `<name>-in` and `<name>-out`.
+2. `holomem bridge pair-add <pair> --config <file>.json` makes each pair.
+3. `holomem bridge sync <pair> --dry-run` shows what a run would do and changes nothing; `holomem bridge sync <pair>`
+   runs it. Put it on a schedule (Task Scheduler, cron) to keep the copies in step.
+4. The decisions are asked by the nightly dream of [agent-dreaming](https://github.com/itpartypattaya/agent-dreaming)
+   (its «обмен» / *exchange* question), or directly: `holomem bridge candidates <pair>` counts what waits,
+   `holomem bridge show <pair> [--purpose move]` shows the next batch — at most 10 facts of one topic — and
+   `holomem bridge resolve <pair> <batch> all | all_but 2 5 | none | never entity NAME | never category` records the
+   answer. *send*: which facts of this memory may go to Hermes; *move*: which facts Hermes sent may move from the
+   bridge's inbox into this memory. A fact from Hermes waits in the inbox (no recall reads it) and is asked about no
+   earlier than 7 days after it arrived (`move_after_days` in the pair's file).
+5. `holomem bridge status <pair>` says what the last runs left (questions, forgets waiting); `holomem bridge check
+   <pair>` shows every store of the pair — role, versions, identity, links, the topics you excluded — reading only.
+
+**Who receives the text of a fact, at each step**
+
+- Shown for your decision: the model provider of the agent that runs the dream or the `show` command, and that
+  session's history.
+- Read on Hermes: the Hermes agent's model provider, in your private chat with it only (never a group).
+- Moved into this memory: the embeddings provider, if you turned search by meaning on.
+- On the way between the computer and the server: `ssh`, encrypted; no copy is kept on the way. The bridge's own
+  files (journal, receipts, approvals) hold ids, codes and keyed hashes, never a fact's text.
+
+**Limits of this version**: only the latest state between two runs travels; facts with the same text that were never
+linked are not matched; facts that came from your computer never reach a store Hermes shares with others and are
+never read in a group; nothing is judged relevant without your answer; on Windows a launcher that exits before its
+child, and an endpoint that never reads its input, are outside the transport's timeout handling (`docs/bridge.md`
+6.4, 17).
+
+`holomem status` mentions the bridge once to a new user; `bridge_hint = false` in `config.toml` keeps that line away.
 
 ## Examples
 
@@ -469,6 +490,7 @@ Models: `jina-reranker-v2-base-multilingual` (CC BY-NC 4.0: fine for personal me
 | `hook_deadline_seconds` | `8` | a hook that has not answered by then gives up silently |
 | `experience` | `false` | the [task-outcome journal](#task-outcome-journal): receipts of what recall and search offered, outcomes the agent reports |
 | `experience_trace` | `false` | receipts also keep the ids each recall stage saw, so `explain` says why a fact was left out |
+| `bridge_hint` | `true` | `holomem status` mentions the [fact bridge](#fact-bridge-sharing-chosen-facts-with-a-hermes-agent) once; `false` keeps that line away |
 | `embeddings`, `embedding_*` | off | [search by meaning](#search-by-meaning-optional-online) |
 | `rerank`, `rerank_*` | off | [rescoring](#rescoring-optional) by a cross-encoder |
 
