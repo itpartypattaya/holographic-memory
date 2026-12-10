@@ -633,6 +633,14 @@ The two F1 implementations agreed on these readings where revision 2 was silent;
 - **`link`** checks the whole `expect` first — a forgotten or merged target is `changed_since` with its state — and
   then the text, compared literally (no trimming): `not_same_text`.
 - **`compare`** against a target with no revision (forgotten, merged, unknown, unsettled) is `different`.
+- **A receiving store knows it is one.** `identify` with `create: true` creates the store if missing and writes the
+  meta key `bridge_role:<pair>` = `receiver` with `INSERT OR IGNORE`, in the transaction that writes
+  `bridge_store_id`; `export` from a store with that key answers `not_a_source` (exit 2) unless the request has
+  `purpose: promote` and the side is holomem (T-ID-04). Without `create` the key is never written, so a source never
+  becomes a receiver by accident; `identify` with `create: true` on a store that already is a source of the pair
+  (it holds `bridge_approvals` rows of the pair) is `bad_request`.
+- **Read paths check no header.** `export` and `lookup` carry `generation` for the record only: they answer from any
+  generation and report the store's own in the header; the orchestrator compares.
 - **`add` of an ended revision** (an approved fact that ended before it was first sent) adds the fact and ends it with
   the revision's `valid_to` / `valid_to_exact` in the same transaction. `valid_to` missing, or earlier than
   `valid_from`, is `bad_request` with nothing written; a fact ended on the day it started (`valid_to = valid_from`) is
