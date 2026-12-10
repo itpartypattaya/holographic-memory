@@ -136,6 +136,35 @@ def test_t_chk_02_setup_prints_a_configuration_pair_add_takes_and_writes_nothing
     assert "send_from: [profile]" in text and "holomem bridge sync" in text
 
 
+def test_setup_on_a_server_keeps_the_server_paths_and_its_ssh_check_gets_the_answer_it_names(home, tmp_path):
+    """Layout 2 run on Windows: the Hermes store lives on a Linux server. Its path is the server's: the pair keeps it
+    as given and `check` prints it as given (not as a path of this computer, `C:\\home\\...`). The ssh test line sends
+    a request whose answer it names; holomem's endpoint, which speaks the same protocol as the plugin's, gives exactly
+    that answer and makes no file."""
+    from holomem.bridge.journal import Journal
+    from holomem.bridge.orchestrator import create_pair, journal_path
+
+    server = "/home/u/hermes home"
+    code, out, _ = cli("setup", "--layout", "2", "--pair", "vps", "--direction", "from-hermes", "--hermes-home", server,
+                       "--hermes-python", "/opt/py/python", "--host", "my-vps")
+    assert code == 0
+    text = out.decode("utf-8")
+    cfg = _configs(text)["vps"]
+    create_pair("vps", cfg["stores"], cfg["directions"], move_after_days=cfg.get("move_after_days"))
+    with Journal(journal_path("vps")) as journal:
+        kept = {s["label"]: s["path"] for s in journal.stores()}
+    assert kept["hermes"] == f"{server}/memory_store.db", "a server's path is not a path of this computer"
+    # the ssh check: the request it sends, and the answer it says is right
+    line = next(x for x in text.splitlines() if "ssh -o BatchMode=yes" in x)
+    payload = re.match(r"\s*echo '([^']*)' \| ssh ", line).group(1)
+    named = re.search(r"error code (\w+)", text).group(1)
+    db = tmp_path / "nowhere" / "memory_store.db"
+    done = subprocess.run([sys.executable, "-m", "holomem", "bridge", "endpoint", "--db", str(db)], input=payload.encode(),
+                          capture_output=True, env=os.environ.copy(), timeout=120)
+    assert json.loads(done.stdout)["error"]["code"] == named, "the check names the answer an endpoint gives"
+    assert not db.parent.exists(), "the check opens no store"
+
+
 def test_setup_without_a_keyboard_needs_its_layout(home):
     before = tree(home)
     assert cli("setup")[:2] == (2, b"bridge setup: layout_required\n")

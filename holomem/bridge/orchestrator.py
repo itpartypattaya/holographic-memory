@@ -122,7 +122,10 @@ def create_pair(name: str, stores: list[dict], directions: list[str], *, move_af
         raise PairError("bad_move_after_days")
     if path.exists():
         raise PairError("pair_exists")
-    rows = [{**s, "path": str(Path(s["path"]).expanduser().resolve())} for s in stores]
+    # a store reached by ssh is on another machine: its path is that machine's, kept as given (resolved here, a
+    # server's /home/... would become C:\home\... on Windows)
+    rows = [s if isinstance(_endpoint(s), transport.Ssh) else {**s, "path": str(Path(s["path"]).expanduser().resolve())}
+            for s in stores]
     with Journal(path, create=True) as journal:
         journal.create(name, 1, secrets.token_hex(32), list(directions), rows, move_after_days=move_after_days)
     return path
