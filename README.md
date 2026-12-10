@@ -206,7 +206,7 @@ not saying the fact is true. The full rules are in [`docs/bridge.md`](docs/bridg
 3. `holomem bridge sync <pair> --dry-run` shows what a run would do and changes nothing; `holomem bridge sync <pair>`
    runs it. Put it on a schedule (Task Scheduler, cron) to keep the copies in step.
 4. The decisions are asked by the nightly dream of [agent-dreaming](https://github.com/itpartypattaya/agent-dreaming)
-   (its «обмен» / *exchange* question), or directly: `holomem bridge candidates <pair>` counts what waits,
+   (its fact bridge question, «мост»), or directly: `holomem bridge candidates <pair>` counts what waits,
    `holomem bridge show <pair> [--purpose move]` shows the next batch — at most 10 facts of one topic — and
    `holomem bridge resolve <pair> <batch> all | all_but 2 5 | none | never entity NAME | never category` records the
    answer. *send*: which facts of this memory may go to Hermes; *move*: which facts Hermes sent may move from the
