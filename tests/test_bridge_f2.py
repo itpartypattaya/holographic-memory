@@ -306,6 +306,10 @@ def test_t_exp_01_an_edit_while_export_runs_does_not_mix_into_it(tools, rcv, mon
 
     fact = call(tools, "memory_add", content=TEXT, origin="said")["fact_id"]
     old_fp = approve(tools.store, fact)
+    # A writer can commit while a reader stands in a transaction only in WAL; under a rollback journal it waits for
+    # the reader, and there is nothing to mix. A SQLite with the WAL-reset bug (python.org Windows builds: 3.45-3.49)
+    # never turns WAL on for a new file, but a file already in WAL stays in it: put the file there, as production does.
+    tools.store._conn.execute("PRAGMA journal_mode=WAL")
     assert tools.store.read("PRAGMA journal_mode")[0][0] == "wal", "a reader and a writer at once need WAL"
     # the fingerprint the new text will have here: the same change made on a copy of the file (same key, same names)
     copy = tmp_path / "copy" / "memory_store.db"
