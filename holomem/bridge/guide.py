@@ -219,8 +219,9 @@ def setup(args) -> str:
         remote = next(s["endpoint"]["ssh"] for item in made for s in item["config"]["stores"] if s.get("endpoint"))
         argv = transport.Ssh(remote["host"], tuple(remote["command"])).argv()
         out += ["", f"{step}. Check that this computer reaches it without a password prompt (an ssh key). The answer "
-                "is one line with the error code bad_request, which is right: the request was empty:",
-                "   echo '{}' | " + shlex.join(argv)]
+                "is one line with the error code bad_request, which is right: the request names the protocol and nothing else, "
+                "so the answer also shows both sides speak it:",
+                "   echo '" + json.dumps({"protocol": PROTOCOL}, separators=(",", ":")) + "' | " + shlex.join(argv)]
     for item in made:
         step += 1
         out += ["", f"{step}. Save this as {item['pair']}.json and run: holomem bridge pair-add {item['pair']} --config "

@@ -200,6 +200,8 @@ not saying the fact is true. The full rules are in [`docs/bridge.md`](docs/bridg
 1. `holomem bridge setup` asks where Hermes runs (or takes flags: `--layout 1|2 --hermes-home … --hermes-python …
    [--host …]`) and prints what to put into Hermes's `config.yaml`, the `ssh` test line for set-up 2, and one JSON
    file per direction. It writes nothing itself. "Both ways" are two pairs, `<name>-in` and `<name>-out`.
+   On Windows, run it in PowerShell or cmd: Git Bash rewrites a server path such as `/home/...` into
+   `C:/Program Files/Git/home/...` before holomem sees it (or set `MSYS_NO_PATHCONV=1` first).
 2. `holomem bridge pair-add <pair> --config <file>.json` makes each pair.
 3. `holomem bridge sync <pair> --dry-run` shows what a run would do and changes nothing; `holomem bridge sync <pair>`
    runs it. Put it on a schedule (Task Scheduler, cron) to keep the copies in step.
