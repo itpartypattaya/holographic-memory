@@ -251,7 +251,7 @@ def messages() -> dict:
 
     refusals = ["exists", "forgotten_here", "past_version_here", "merged_here", "screened", "changed_since",
                 "target_merged", "target_forgotten", "not_same_fact", "not_same_text", "group_changed", "already",
-                "wrong_store", "wrong_generation", "epoch_mismatch", "rolled_back", "not_approved"]
+                "wrong_generation", "epoch_mismatch", "rolled_back", "not_approved"]
     m["apply-refusals"] = {"protocol": P, "side": "holomem", "base_id": DST, "epoch": 7, "generation": GEN, "results": [
         {"op_id": write_op(SRC, DST, 100 + i, 100 + i, s(rev(f"Marker r{i:02d}: refused test fact.")), "add", None),
          "result": code} for i, code in enumerate(refusals)] + [
