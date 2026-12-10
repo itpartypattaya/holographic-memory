@@ -809,29 +809,36 @@ class Receiver:
             else:
                 store.change_fact(target, content, valid_from=rev["valid_from"], category=rev["category"] or "general",
                                   tags=tags, entities=names, source=source)
+            if rev["status"] == "ended":  # changed and then ended at the source between two runs (8.8)
+                self._end_now(target, rev["valid_to"], bool(rev["valid_to_exact"]))
         return {"change": "changed", "correct": "corrected", "resume": "resumed"}[how], target, before
 
-    def _end(self, op: dict) -> tuple:
-        """Close the target as `ended` with the source's end (end_fact's own step, which also takes an inexact
-        end). An ended target is `already`, before `expect`: an end of an ended fact is a no-op (8.7)."""
+    def _end_now(self, target: int, valid_to: str, exact: bool) -> None:
+        """Close the target's current version as `ended` (end_fact's own step, which also takes an inexact end),
+        inside the operation's transaction. ValueError for a date the store refuses: in its future, or no time held."""
         from .engine.history import parse_day
 
+        store = self.store
+        end = parse_day(valid_to, field="valid_to", today=store.today())
+        fact = store._one("SELECT * FROM facts WHERE fact_id = ?", (target,))
+        current = store._current_version(target)
+        start = current["valid_from"]
+        if start and (end < start or (end == start and exact)):  # as end_fact: it held for no time at all
+            raise ValueError("valid_to is not after the fact's start")
+        store._end(fact, current, end, exact)
+
+    def _end(self, op: dict) -> tuple:
+        """Close the target as `ended` with the source's end. A target already ended at `expect.version_id` is
+        `already`, before `expect` (8.8): an end of an ended fact is a no-op."""
         store, target = self.store, int(op["target"])
         head = store._head_version(target)
-        if head is not None and head["status"] == "ended":
+        if head is not None and head["status"] == "ended" and int(head["version_id"]) == int(op["expect"]["version_id"]):
             return "already", target, int(head["version_id"])
         target, before, refused = self._expected(op)
         if refused:
             return refused, target, before
-        exact = bool(op["valid_to_exact"])
         with self._expecting(op):
-            end = parse_day(op["valid_to"], field="valid_to", today=store.today())
-            fact = store._one("SELECT * FROM facts WHERE fact_id = ?", (target,))
-            current = store._current_version(target)
-            start = current["valid_from"]
-            if start and (end < start or (end == start and exact)):  # as end_fact: it held for no time at all
-                raise ValueError("valid_to is not after the fact's start")
-            store._end(fact, current, end, exact)
+            self._end_now(target, op["valid_to"], bool(op["valid_to_exact"]))
         return "ended", target, before
 
     def _revert(self, op: dict) -> tuple:
@@ -871,9 +878,11 @@ class Receiver:
         head = store._head_version(target)
         before = int(head["version_id"]) if head is not None else None
         known = head is not None or store._one("SELECT 1 FROM facts WHERE fact_id = ?", (target,)) is not None
-        if not known and store._one("SELECT 1 FROM forgotten WHERE fact_id = ?", (target,)) is not None:
-            return "already", target, before
         identity = op["identity"]
+        if not known:  # gone: the same fact only when its tombstone holds the digest the link carried (8.8)
+            gone = store._one("SELECT digests FROM forgotten WHERE fact_id = ?", (target,))
+            held = json.loads(gone["digests"] or "[]") if gone is not None else []
+            return ("already" if identity["digest"] in held else "not_same_fact"), target, before
         version = store._one("SELECT content FROM fact_versions WHERE version_id = ? AND fact_id = ?",
                              (int(identity["version_id"]), target))
         if version is None or not hmac.compare_digest(_digest(store, version["content"]), identity["digest"]):

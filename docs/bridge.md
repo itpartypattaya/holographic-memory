@@ -1,11 +1,11 @@
 # Fact bridge protocol `bridge/1`
 
-Status: **in implementation** (revision 3, 2026-12-10: `op_id` carries the run's epoch, F1's readings made
-normative, unsettled facts, see 8.8). Implemented: phase F1, the store side
-(identity, receipts, `begin_run`, `add`, `link`, `lookup`), in holomem 0.14.0 and holographic 0.48.0, and phase F6, the
-transport, in holomem 0.14.0; nothing is wired to a command or a tool yet. Each rule names the test that holds or will
-hold it (section 15). The same text goes to both plugins' `docs/bridge.md`;
-the two plugins share this specification and its fixtures, never code.
+Status: **in implementation** (revision 3, 2026-12-10: `op_id` carries the run's epoch, the F1 and F2 readings made
+normative, unsettled facts, see 8.8). Implemented: phase F1 (identity, receipts, `begin_run`, `add`, `link`,
+`lookup`) and phase F2 (the endpoint, `export`, the receiving role and every receiver kind but promote) in both
+holomem and holographic (Hermes), and phase F6, the transport, in holomem; no orchestrator runs them yet. Each rule
+names the test that holds or will hold it (section 15). The same text goes to both plugins' `docs/bridge.md`; the two
+plugins share this specification and its fixtures, never code.
 
 Two independent memory plugins keep facts in their own SQLite stores: **holographic-memory** (`holomem`, for Claude
 Code, Codex and other local agents) and **holographic** for Hermes. `bridge/1` lets a person pass chosen facts from

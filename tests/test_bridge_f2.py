@@ -235,11 +235,9 @@ def test_t_apr_04_end_and_revert_to_approved_travel_a_new_text_does_not(tools, r
     assert got["core_fingerprint"] == agreed["agreed_core_fingerprint"] and got["agreed_now"] == "ended"
 
 
-@pytest.mark.xfail(strict=True, reason="known engine gap: holomem's end records no version_names and the revert of "
-                   "an end relinks only the names its text gives, so the declared name is lost and the reverted "
-                   "fact's fingerprint is not the approved one (it waits as newer_unapproved). Fix in the engine "
-                   "(end_fact / revert_fact), not in the bridge; decision pending")
 def test_t_apr_04_a_revert_of_an_end_travels_as_the_approved_revision(tools, rcv):
+    """The end records the declared names and its revert gives them back (tests/engine/test_end_names.py): the
+    reverted revision is the approved one, its approval stands."""
     named = "Marker 5e5e: the test printer is on floor 2."
     fact = call(tools, "memory_add", content=named, origin="said", entities=["Zeta Lab"])["fact_id"]
     approve(tools.store, fact)
@@ -596,3 +594,58 @@ def test_t_priv_06_the_bridge_never_parses_tool_or_importer_output():
                 assert not any(a.name.rsplit(".", 1)[-1] in banned_modules for a in node.names), path.name
             elif isinstance(node, ast.Attribute):
                 assert not (node.attr == "call" or node.attr.startswith("memory_")), (path.name, node.lineno)
+
+
+@pytest.mark.parametrize("kind", ["change", "correct"])
+def test_a_change_that_ended_at_the_source_is_written_and_ended(tools, rcv, kind):
+    """The source changed the fact and then ended it between two runs: only the last state travels, written and
+    ended in one operation (8.8)."""
+    from holomem.bridge_store import revision_of
+
+    fact = call(tools, "memory_add", content=TEXT, origin="said")["fact_id"]
+    day = tools.store.today()
+    answer = rcv.apply(op(rcv, kind, fact, expect=expect_of(tools.store, fact),
+                          rev=revision(TEXT_2, status="ended", valid_to=day, valid_to_exact=False)))
+    assert answer["result"] == {"change": "changed", "correct": "corrected"}[kind]
+    assert answer["target"]["status"] == "ended"
+    rev, _ = revision_of(tools.store, fact)
+    assert (rev["content"], rev["status"], rev["valid_to"], rev["valid_to_exact"]) == (TEXT_2, "ended", day, False)
+    assert rows(tools.store, "SELECT * FROM facts") == []
+
+
+def test_a_resume_that_ended_again_is_written_and_ended(tools, rcv):
+    fact = call(tools, "memory_add", content=TEXT, origin="said")["fact_id"]
+    call(tools, "memory_end", fact_id=fact, valid_to="2026-01-01")
+    day = tools.store.today()
+    answer = rcv.apply(op(rcv, "resume", fact, expect=expect_of(tools.store, fact),
+                          rev=revision(TEXT_2, valid_from="2026-02-01", status="ended", valid_to=day)))
+    assert answer["result"] == "resumed" and answer["target"]["status"] == "ended"
+    statuses = [r["status"] for r in rows(tools.store, "SELECT status FROM fact_versions WHERE fact_id = ? ORDER BY "
+                                                       "seq", (fact,))]
+    assert statuses == ["ended", "ended"]
+
+
+def test_a_forget_of_a_gone_target_is_already_only_with_the_links_digest(tools, rcv):
+    """Gone here: `already` when its tombstone holds the digest the link carried; another fact forgotten under the
+    id (a restore handed the id out again) is not the same fact (8.8)."""
+    from holomem.bridge_store import _digest
+
+    fact = call(tools, "memory_add", content=TEXT, origin="said")["fact_id"]
+    call(tools, "memory_forget", fact_id=fact)
+    mine = {"version_id": 1, "digest": _digest(tools.store, TEXT)}
+    other = {"version_id": 1, "digest": "0" * 64}
+    assert rcv.apply(op(rcv, "forget", fact, identity=mine, expect_group=[]))["result"] == "already"
+    assert rcv.apply(op(rcv, "forget", fact, identity=other, expect_group=[], version=13))["result"] == "not_same_fact"
+    nowhere = rcv.apply(op(rcv, "forget", 777, identity=mine, expect_group=[], version=14))
+    assert nowhere["result"] == "not_same_fact"
+
+
+def test_an_end_of_a_fact_ended_at_another_version_is_not_already(tools, rcv):
+    """`already` only for a target ended at the version the link agreed (8.8); ended after a local change, it is
+    not in the agreed state: `changed_since`."""
+    fact = call(tools, "memory_add", content=TEXT, origin="said")["fact_id"]
+    agreed = expect_of(tools.store, fact)
+    call(tools, "memory_change", fact_id=fact, content=LOCAL)
+    call(tools, "memory_end", fact_id=fact)
+    answer = rcv.apply(op(rcv, "end", fact, expect=agreed, valid_to=tools.store.today(), valid_to_exact=True))
+    assert answer["result"] == "changed_since"

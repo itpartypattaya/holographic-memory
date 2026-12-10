@@ -135,6 +135,8 @@ def test_t_wire_01_the_control_request_is_accepted(tmp_path, home):
      "bad_request"),
     (lambda d: d["ops"][0]["revision"].update(status="ended"), "bad_request"),  # an end needs its date (8.8)
     (lambda d: d["ops"][0].update(src="cccc:12@12"), "bad_request"),
+    (lambda d: d["ops"][1]["expect"].update(status="ended"), "bad_request"),  # a change expects a current target
+    (lambda d: d["ops"][1]["revision"].update(status="ended"), "bad_request"),  # an ended revision needs its end
     (lambda d: d.update(protocol=None), "protocol_mismatch"),
 ], ids=lambda v: v if isinstance(v, str) else "")
 def test_t_wire_02_derived_defects_get_the_code_of_their_step(tmp_path, home, change, code):
@@ -159,7 +161,8 @@ def test_t_wire_02_derived_defects_get_the_code_of_their_step(tmp_path, home, ch
                                                           "agreed_core_fingerprint": "c1:" + "0" * 64}]),
      "unknown_field"),
     (request("export", store=BASE, generation=1, purpose="promote"), "unknown_op"),  # phase F4
-    (request("export", store=BASE, generation=1, purpose="send"), "bad_request"),
+    (request("export", store=BASE, generation=1), "bad_request"),  # `linked` is required, may be empty (8.8)
+    (request("export", store=BASE, generation=1, linked=[], purpose="send"), "bad_request"),
     (request("identify", create="yes"), "bad_request"),
     (request("identify", store=BASE), "unknown_field"),
     ({**request("identify"), "pair": "p1/../x"}, "bad_request"),
@@ -185,7 +188,7 @@ def test_a_request_over_8_mib_is_refused(tmp_path, home):
 def test_t_wire_04_a_missing_store_is_no_store_and_is_not_created(tmp_path, home):
     db = tmp_path / "nowhere" / "memory_store.db"
     for doc in (request("identify"), request("lookup", store=None, items=[{"target": 1}]),
-                request("export", store=None, generation=1), json.loads(CONTROL)):
+                request("export", store=None, generation=1, linked=[]), json.loads(CONTROL)):
         assert ask(db, doc) == (3, json.loads(error("no_store"))), doc["op"]
     assert not db.parent.exists()
     status, out, err = endpoint(db, json.dumps(request("identify")).encode("utf-8"))
@@ -202,7 +205,7 @@ def test_t_wire_04_a_store_of_a_newer_release_is_not_touched(tmp_path, home):
     con.close()
     before = file_state(db.parent)
     for doc in (request("identify"), request("identify", create=True),
-                request("lookup", store=BASE, items=[{"target": 1}]), request("export", store=BASE, generation=1),
+                request("lookup", store=BASE, items=[{"target": 1}]), request("export", store=BASE, generation=1, linked=[]),
                 json.loads(CONTROL)):
         assert ask(db, doc) == (3, json.loads(error("store_too_new"))), doc["op"]
     assert_unchanged(db.parent, before)
@@ -216,19 +219,19 @@ def test_t_id_04_a_receiving_store_is_made_by_identify_and_never_sends(tmp_path,
     status, made = ask(inbox, request("identify", create=True))
     assert status == 0 and made["epoch"] == 0 and made["base_id"] and inbox.exists()
     assert ask(inbox, request("identify", create=True))[1] == made  # a repeat: the same
-    assert ask(inbox, request("export", store=made["base_id"], generation=1)) == (2, json.loads(error("not_a_source")))
+    assert ask(inbox, request("export", store=made["base_id"], generation=1, linked=[])) == (2, json.loads(error("not_a_source")))
     # a source: its export answers; asked to become the pair's receiver, it refuses and writes nothing
     source = made_store(tmp_path)
     with MemoryStore(source) as store:
         record_approval(store, "p1", 1, fingerprint(bytes(16), revision(TEXT), []), "send")
     MemoryStore.release_all_under(source.parent)
     base = ask(source, request("identify"))[1]["base_id"]
-    assert ask(source, request("export", store=base, generation=1))[0] == 0
+    assert ask(source, request("export", store=base, generation=1, linked=[]))[0] == 0
     assert ask(source, request("identify", create=True)) == (2, json.loads(error("bad_request")))
     with MemoryStore(source) as store:
         assert not store.read("SELECT 1 FROM meta WHERE key = 'bridge_role:p1'")
     MemoryStore.release_all_under(source.parent)
-    assert ask(source, request("export", store=base, generation=1))[0] == 0
+    assert ask(source, request("export", store=base, generation=1, linked=[]))[0] == 0
 
 
 def test_t_id_07_a_lookup_names_its_store(tmp_path, home):
@@ -265,7 +268,7 @@ def test_a_store_never_identified_reads_as_none(tmp_path, home):
     before = file_state(db.parent)
     status, found = ask(db, request("lookup", store=None, items=[{"target": 1}]))
     assert status == 0 and found["base_id"] is None and found["items"][0]["state"]["status"] == "current"
-    status, exported = ask(db, request("export", store=None, generation=1, candidates=True))
+    status, exported = ask(db, request("export", store=None, generation=1, linked=[], candidates=True))
     assert (status, exported["facts"], exported["base_id"]) == (0, [], None)
     assert_unchanged(db.parent, before)
 
@@ -383,3 +386,21 @@ def tools(tmp_path, monkeypatch):
 @pytest.fixture
 def rcv(tools):
     return first_run(tools.store)
+
+
+def test_the_endpoint_opens_a_store_with_its_own_hrr_dim(tmp_path, home):
+    """A store whose vectors have another size than the configured one is written to as it is: opening it with the
+    configured hrr_dim would re-encode every vector of it (8.8)."""
+    from holomem.engine.store import MemoryStore
+
+    db = control_store(tmp_path)
+    with MemoryStore(db, hrr_dim=64) as store:  # the person's store, kept at 64
+        assert store.read("SELECT value FROM meta WHERE key = 'hrr_dim'")[0][0] == "64"
+    MemoryStore.release_all_under(db.parent)
+    status, got = ask(db, json.loads(CONTROL))
+    assert status == 0 and got["results"][0]["result"] == "added"
+    con = sqlite3.connect(db)
+    try:
+        assert con.execute("SELECT value FROM meta WHERE key = 'hrr_dim'").fetchone()[0] == "64"
+    finally:
+        con.close()

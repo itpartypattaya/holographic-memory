@@ -39,7 +39,7 @@ MAX_BYTES = 8 * 1024 * 1024  # one document (6.1)
 HEADERS = {
     "identify": ({"protocol", "op", "pair"}, {"create"}),
     "lookup": ({"protocol", "op", "pair", "store", "items"}, {"generation"}),
-    "export": ({"protocol", "op", "pair", "generation", "store"}, {"linked", "candidates", "purpose"}),
+    "export": ({"protocol", "op", "pair", "generation", "store", "linked"}, {"candidates", "purpose"}),
     "apply": ({"protocol", "op", "pair", "generation", "epoch", "src_side", "dst_base", "ops"}, set()),
 }
 REVISION = {"content", "category", "tags", "keywords", "entities", "origin", "valid_from", "valid_to",
@@ -212,17 +212,18 @@ def _check_revision(rev, *, kind: str) -> None:
     _need(rev["origin"] in _ORIGINS)
     _need(all(rev[f] is None or _day(rev[f]) for f in ("valid_from", "valid_to")))
     _need(isinstance(rev["valid_to_exact"], bool) and rev["status"] in _STATUSES)
-    if rev["status"] == "ended":
-        _need(kind not in ("change", "correct", "resume"))  # their revision is the one current after them
-    if rev["status"] == "ended" and kind == "add":  # added and ended in one transaction (8.8)
+    if rev["status"] == "ended" and kind in ("add", "change", "correct", "resume"):  # written, then ended (8.8)
         start, end = rev["valid_from"], rev["valid_to"]
         _need(end is not None and (not start or end > start or (end == start and not rev["valid_to_exact"])))
 
 
-def _check_expect(expect, target) -> None:
+_EXPECT_STATUS = {"resume": ("ended",), "revert": _STATUSES}  # every other kind: current (8.8)
+
+
+def _check_expect(expect, target, kind: str) -> None:
     _fields(expect, EXPECT)
     _need(expect["fact_id"] == target and _int(expect["version_id"], 1) and _text(expect["fingerprint"], _FP)
-          and expect["status"] in _STATUSES)
+          and expect["status"] in _EXPECT_STATUS.get(kind, ("current",)))
 
 
 def _check_op(o) -> None:
@@ -239,7 +240,7 @@ def _check_op(o) -> None:
     if "target" in o:
         _need(_int(o["target"], 1))
     if "expect" in o:
-        _check_expect(o["expect"], o["target"])
+        _check_expect(o["expect"], o["target"], kind)
     if "restore_of" in o:
         _need(_int(o["restore_of"], 1))
     if kind == "end":
@@ -276,7 +277,7 @@ def _check(doc: dict) -> None:
         _need(doc["store"] is None or _text(doc["store"], _HEX32))
         _need(_int(doc["generation"]) and isinstance(doc.get("candidates", False), bool))
         _need("purpose" not in doc)  # promote is answered at step 4; no other purpose exists
-        linked = doc.get("linked", [])
+        linked = doc["linked"]
         _need(isinstance(linked, list))
         for entry in linked:
             _fields(entry, LINKED)
@@ -304,14 +305,15 @@ def _probe(db: Path, pair: str) -> dict | None:
     except sqlite3.Error:
         return None
     try:
-        rows = dict(con.execute("SELECT key, value FROM meta WHERE key IN (?, ?, ?)",
-                                ("history_schema", "bridge_store_id", f"bridge_role:{pair}")).fetchall())
+        rows = dict(con.execute("SELECT key, value FROM meta WHERE key IN (?, ?, ?, ?)",
+                                ("history_schema", "bridge_store_id", f"bridge_role:{pair}", "hrr_dim")).fetchall())
     except sqlite3.DatabaseError:  # not a database, or no meta table
         return None
     finally:
         con.close()
+    dim = (rows.get("hrr_dim") or "").strip()
     return {"history": rows.get("history_schema"), "base_id": rows.get("bridge_store_id"),
-            "role": rows.get(f"bridge_role:{pair}")}
+            "role": rows.get(f"bridge_role:{pair}"), "hrr_dim": int(dim) if dim.isdigit() and int(dim) > 0 else None}
 
 
 def _too_new(found: dict) -> bool:
@@ -321,14 +323,15 @@ def _too_new(found: dict) -> bool:
     return value.isdigit() and int(value) > HISTORY_SCHEMA_VERSION
 
 
-def _writer(db: Path):
-    """The store opened for writing as the plugin opens it: the person's hrr_dim and trust, the machine's timezone."""
+def _writer(db: Path, hrr_dim: int | None = None):
+    """The store opened for writing: with its own hrr_dim (another one would re-encode every vector; the
+    configured one only for a store that records none), the person's trust, the machine's timezone (8.8)."""
     from .. import config
     from ..engine.store import MemoryStore
     from ..memory import LocalTime
 
     cfg = config.load()
-    return MemoryStore(db, default_trust=cfg.default_trust, hrr_dim=cfg.hrr_dim, tz=LocalTime())
+    return MemoryStore(db, default_trust=cfg.default_trust, hrr_dim=hrr_dim or cfg.hrr_dim, tz=LocalTime())
 
 
 def _reader(db: Path):
@@ -373,7 +376,7 @@ def handle(doc: dict, db: Path) -> tuple[int, dict]:
     if found is not None and _too_new(found):
         raise Refused("store_too_new", 3)
     if op == "identify":
-        store = _writer(db)
+        store = _writer(db, found["hrr_dim"] if found else None)
         try:
             try:
                 return 0, {"protocol": PROTOCOL, "side": bs.SIDE, **bs.identify(store, pair, create=creating)}
@@ -395,13 +398,13 @@ def handle(doc: dict, db: Path) -> tuple[int, dict]:
             raise Refused("not_a_source")
         store = _reader(db)
         try:
-            answer = bs.export(store, pair, linked=doc.get("linked", []), candidates=doc.get("candidates", False))
+            answer = bs.export(store, pair, linked=doc["linked"], candidates=doc.get("candidates", False))
             return 0, {"protocol": PROTOCOL, "side": bs.SIDE, **answer}
         finally:
             store.close()
     if found["base_id"] != doc["dst_base"]:  # 8.3 step 1, before the store is opened for writing (3.1)
         raise Refused("wrong_store")
-    store = _writer(db)
+    store = _writer(db, found["hrr_dim"])
     try:
         receiver = bs.Receiver(store, pair=pair, generation=doc["generation"], epoch=doc["epoch"],
                                src_side=doc["src_side"], dst_base=doc["dst_base"])
