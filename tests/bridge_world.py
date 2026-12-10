@@ -49,8 +49,11 @@ class World:
             self.paths["main"] = home() / "memory_store.db"
         for label in self.paths:
             if label != "inbox" or inbox_first:
-                with self.store(label):
-                    pass
+                with self.store(label) as s:
+                    if label == "inbox":  # an inbox is the receiver before it holds a fact (8.8, T-ID-08)
+                        from holomem.bridge_store import identify
+
+                        identify(s, PAIR, create=True)
         stores = [{"label": label, "side": "hermes", "role": "source", "path": str(path),
                    "endpoint": {"local": [sys.executable, "-m", "holomem", "bridge", "endpoint", "--db", str(path)]}}
                   for label, path in self.paths.items() if label not in ("inbox", "main")]

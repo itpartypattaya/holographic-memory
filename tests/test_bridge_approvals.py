@@ -55,14 +55,16 @@ def _open(path: Path):
 
 class Pc:
     """holomem as the sending side: its global store is the pair's source, a Hermes-side store (spoken to through the
-    holomem endpoint, as the other tests do) receives."""
+    holomem endpoint, as the other tests do) receives — at that side's own receiving path, in a home of its own
+    (8.8: an endpoint makes a receiving store only there)."""
 
     def __init__(self, tmp: Path):
         from holomem.bridge.orchestrator import create_pair
         from holomem.engine.home import home
 
         self.main = home() / "memory_store.db"
-        self.recv = tmp / "hermes" / "received.db"
+        self.other = tmp / "hermes"
+        self.recv = self.other / "bridge" / PAIR / "inbox.db"
         self.store(lambda s: None)
         create_pair(PAIR, [{"label": "global", "side": "holomem", "role": "source", "path": str(self.main)},
                            {"label": "mia", "side": "hermes", "role": "receiver", "path": str(self.recv),
@@ -118,7 +120,12 @@ class Pc:
 
         def call(store, request):
             raw = json.dumps(request, ensure_ascii=False).encode("utf-8")
-            status, reply = answer(raw, Path(store["path"]))
+            mine = os.environ["HOLOMEM_HOME"]
+            os.environ["HOLOMEM_HOME"] = str(self.other) if store["label"] == "mia" else mine
+            try:
+                status, reply = answer(raw, Path(store["path"]))
+            finally:
+                os.environ["HOLOMEM_HOME"] = mine
             return transport.Answer(status, json.loads(json.dumps(reply, ensure_ascii=False)))
 
         report = Orchestrator(PAIR, call=call).sync()

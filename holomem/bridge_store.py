@@ -518,8 +518,10 @@ def export(store, pair: str, *, side: str = SIDE, linked: list[dict] = (), candi
     """Read only (7): the header and, for every fact asked for (*linked*, with the agreed state) and, with
     *candidates*, every fact with a `send` approval not linked yet, its status. Facts, approvals, rules and
     tombstones are read in ONE snapshot, and a revision's text is put in the answer only after its fingerprint, the
-    approvals and the rules of that snapshot let it out (T-EXP-01): a `send` approval of exactly this fingerprint, or
-    an end of the agreed revision (the core fingerprint is the agreed one; 5.2).
+    approvals and the rules of that snapshot let it out (T-EXP-01): a `send` approval of exactly this fingerprint.
+    An end of the agreed revision (the core fingerprint is the agreed one; 5.2) travels without text: its entry
+    carries `valid_to` and `valid_to_exact` instead of `revision` — the agreed core fingerprint comes from the
+    request, and a caller could read it from `lookup` (7.2 revision 3, T-APR-12).
     *purpose* `promote` (13, the holomem inbox only): the `move` approvals take the place of `send`, and the rules of
     the pair (which are about sending to the other side) do not apply: the text read is the text the owner allowed
     to move on, read in the same snapshot (T-PRM-01)."""
@@ -556,18 +558,17 @@ def _export_fact(store, fact_id: int, agreed: dict | None, decided: dict[str, se
     fp, core = fingerprint(key, rev, keys), core_fingerprint(key, rev)
     version_id = int(head["version_id"])
     approved = fp in decided.get(decision, set())
-    if agreed is None:  # approved, never sent
-        if not approved:
-            return {"fact_id": fact_id, "status": "changed_since_approval", "version_id": version_id}
-        sendable = True
-    else:
-        sendable = approved or (rev["status"] == "ended" and core == agreed["agreed_core_fingerprint"])
-        if fp != agreed["agreed_fingerprint"] and not sendable:
-            return {"fact_id": fact_id, "status": "newer_unapproved", "version_id": version_id}
+    ends_agreed = agreed is not None and rev["status"] == "ended" and core == agreed["agreed_core_fingerprint"]
+    if agreed is None and not approved:  # approved, never sent, changed since
+        return {"fact_id": fact_id, "status": "changed_since_approval", "version_id": version_id}
+    if agreed is not None and fp != agreed["agreed_fingerprint"] and not (approved or ends_agreed):
+        return {"fact_id": fact_id, "status": "newer_unapproved", "version_id": version_id}
     entry = {"fact_id": fact_id, "status": rev["status"], "version_id": version_id, "fingerprint": fp,
              "core_fingerprint": core, "digest": _digest(store, rev["content"])}
-    if sendable:
+    if approved:  # the text only for a revision approved itself (7.2)
         entry["revision"] = rev
+    elif ends_agreed:  # an end of the agreed revision: its dates, no text (5.2, T-APR-12)
+        entry["valid_to"], entry["valid_to_exact"] = rev["valid_to"], rev["valid_to_exact"]
     if agreed is not None:
         agreed_version = int(agreed["agreed_version"])
         found = store.read("SELECT status FROM fact_versions WHERE fact_id = ? AND version_id = ?",

@@ -184,7 +184,8 @@ on 31 October 2026:
 From 0.14.0 the package carries the first pieces of `bridge/1` ([`docs/bridge.md`](docs/bridge.md)), a protocol for
 passing chosen facts between this memory and the memory of a [Hermes](https://github.com/NousResearch/hermes-agent)
 agent that runs [hermes-plugin-holographic](https://github.com/itpartypattaya/hermes-plugin-holographic), on this
-computer or over `ssh`. **Nothing is wired to a command or a tool yet**: no fact leaves the store and none arrives.
+computer or over `ssh`. The commands are in place (`holomem bridge pair-add|sync|status|rebind`, and the person's
+answers below); a fact moves only when a pair is set up and `holomem bridge sync` runs.
 
 What it is built to do, by the specification:
 

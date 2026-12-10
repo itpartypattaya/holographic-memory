@@ -74,14 +74,16 @@ def made_store(tmp_path: Path, *, identify: bool = True) -> Path:
     return db
 
 
-def control_store(tmp_path: Path) -> Path:
-    """A store the control request is right for: base_id ccc…, pair p1 at generation 1, epoch 7 (mid-life)."""
+def control_store(tmp_path: Path, *, receiver: bool = True) -> Path:
+    """A store the control request is right for: base_id ccc…, pair p1 at generation 1, epoch 7 (mid-life), the
+    pair's receiving store (an `add` goes nowhere else, 8.8) unless *receiver* is False (a source)."""
     db = made_store(tmp_path)
     con = sqlite3.connect(db)
     with con:
         con.execute("UPDATE meta SET value = ? WHERE key = 'bridge_store_id'", (BASE,))
         con.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", [("bridge_epoch:p1", "7"),
-                                                                      ("bridge_generation:p1", "1")])
+                                                                      ("bridge_generation:p1", "1")]
+                           + ([("bridge_role:p1", "receiver")] if receiver else []))
     con.close()
     return db
 
@@ -171,7 +173,7 @@ def test_t_wire_02_derived_defects_get_the_code_of_their_step(tmp_path, home, ch
     ({**request("identify"), "pair": "p1/../x"}, "bad_request"),
 ], ids=lambda v: v if isinstance(v, str) else "")
 def test_t_wire_02_every_request_checks_its_own_fields(tmp_path, home, doc, code):
-    db = control_store(tmp_path)
+    db = control_store(tmp_path, receiver=False)  # a source: `export` is its request
     before = file_state(db.parent)
     assert ask(db, doc) == (2, json.loads(error(code)))
     assert_unchanged(db.parent, before)
@@ -218,7 +220,7 @@ def test_t_id_04_a_receiving_store_is_made_by_identify_and_never_sends(tmp_path,
     from holomem.bridge_store import fingerprint, record_approval
     from holomem.engine.store import MemoryStore
 
-    inbox = tmp_path / "bridge" / "p1" / "inbox.db"
+    inbox = home / "bridge" / "p1" / "inbox.db"  # the side's own path for the pair's receiving store (8.8)
     status, made = ask(inbox, request("identify", create=True))
     assert status == 0 and made["epoch"] == 0 and made["base_id"] and inbox.exists()
     assert ask(inbox, request("identify", create=True))[1] == made  # a repeat: the same
@@ -318,7 +320,9 @@ def test_t_exp_02_texts_that_may_not_leave_are_on_no_stream(tmp_path, home):
 
 def test_a_value_the_store_refuses_is_bad_request_for_that_operation_only(tools, rcv):
     """An end dated before the target's start: that operation `bad_request`, no receipt; the others applied."""
-    from holomem.bridge_store import fingerprint, op_id, state
+    from holomem.bridge_store import fingerprint, identify, op_id, state
+
+    identify(tools.store, "p1", create=True)  # the store written is the pair's receiver (8.8)
 
     fact = call(tools, "memory_add", content=TEXT_2, origin="said", valid_from="2026-06-01")["fact_id"]
     now = state(tools.store, fact)

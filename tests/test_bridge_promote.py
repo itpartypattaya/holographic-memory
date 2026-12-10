@@ -100,10 +100,13 @@ def test_a_fact_allowed_to_move_on_is_moved_into_the_main_store(w):
     sent = len(w.requests)
     assert w.sync().operations == 0 and kinds(w, sent) == [], "the moved copy's tombstone is no forget of the link"
     assert w.head("src", a)["status"] == "current"
-    w.edit("src", "change", a, TEXT_B, approve=True)  # after the move the link names the main copy
+    # after the move the link names the main copy; the main store is not a receiver, so a change at the source is
+    # the person's question, never a write there (8.8 rev. 3: an endpoint writes only into a store meant for it)
+    w.edit("src", "change", a, TEXT_B, approve=True)
     sent = len(w.requests)
-    w.sync()
-    assert w.applied(sent) == [("main", "change")] and w.text_of("main", m) == TEXT_B
+    assert w.sync().code == "ok"
+    assert w.applied(sent) == [] and w.text_of("main", m) == TEXT_A
+    assert [q["kind"] for q in w.questions()] == ["main_change"]
 
 
 def _base(w, label) -> str:

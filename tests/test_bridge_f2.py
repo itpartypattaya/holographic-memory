@@ -227,10 +227,12 @@ def test_t_apr_04_end_and_revert_to_approved_travel_a_new_text_does_not(tools, r
     got = export_of(tools.store, linked=[agreed])[fact]
     assert got["fingerprint"] == agreed["agreed_fingerprint"] and got["revision"]["content"] == named
     assert got["agreed_now"] == "current" and [h["status"] for h in got["history_since_agreed"]] == ["corrected"]
-    # ended: no names in the ended revision, the end travels all the same
+    # ended: no names in the ended revision, the end travels all the same — as its dates, without text (7.2 rev. 3)
     call(tools, "memory_end", fact_id=fact, valid_to=tools.store.today())
     got = export_of(tools.store, linked=[agreed])[fact]
-    assert got["status"] == "ended" and got["revision"]["status"] == "ended" and got["revision"]["entities"] == []
+    assert got["status"] == "ended" and "revision" not in got
+    assert (got["valid_to"], got["valid_to_exact"]) == (tools.store.today(), True)
+    assert_absent(json.dumps(got, ensure_ascii=False).encode("utf-8"), named)
     assert got["fingerprint"] != agreed["agreed_fingerprint"]
     assert got["core_fingerprint"] == agreed["agreed_core_fingerprint"] and got["agreed_now"] == "ended"
 

@@ -2,7 +2,7 @@
 
 One request as UTF-8 bytes on stdin, one answer as UTF-8 bytes on stdout, whatever the exit status: 0 answered (an
 operation may still be refused, see its `result`), 2 the request refused as a whole (6.1 steps 1-5, `wrong_store`,
-`not_a_source`), 3 the store not usable (`no_store`, `store_too_new`) or `internal_error`. stderr carries at most the
+`not_a_source`, `not_a_receiver`), 3 the store not usable (`no_store`, `store_too_new`) or `internal_error`. stderr carries at most the
 one line `bridge: <code>`.
 
 The request is checked before the store is touched, in the order of 6.1, and no part of it is ever echoed: an error
@@ -10,6 +10,10 @@ answer is `{"protocol": "bridge/1", "error": {"code": ...}}`, nothing else. Then
 (SQLite mode=ro) before anything opens it for writing (6.2): a missing file is `no_store` unless `identify` with
 `create: true` makes the receiving store, a history newer than this release knows is `store_too_new`, and the store's
 own identity is compared with the request's `dst_base` / `store` there, so another file at the path is not written to.
+An endpoint writes only into a store meant for it (8.8, T-ID-08): `apply` on a store that is not the pair's receiving
+store takes only `begin_run`, `forget` and — into holomem's configured main store — `promote_add`, anything else is
+`not_a_receiver` for the whole request; `identify` with `create: true` only at the pair's inbox path
+(`<home>/bridge/<pair>/inbox.db`) and only while that store holds no fact or already is the receiver.
 `export` and `lookup` read through a read-only connection: no DDL, no meta key, no receipt (2.7).
 
 Nothing the engine prints or logs reaches the streams: stdout and stderr are taken over while the request is handled
@@ -318,6 +322,31 @@ def _probe(db: Path, pair: str) -> dict | None:
             "role": rows.get(f"bridge_role:{pair}"), "hrr_dim": int(dim) if dim.isdigit() and int(dim) > 0 else None}
 
 
+def _may_create(db: Path, pair: str, found: dict | None) -> bool:
+    """`identify` with `create: true` (8.8): at the pair's inbox path only, on a store that has no fact yet or already
+    is the pair's receiver. Read-only."""
+    from .orchestrator import inbox_path
+
+    if db.expanduser().resolve() != inbox_path(pair).expanduser().resolve():
+        return False
+    if found is None or found["role"] == "receiver":
+        return True
+    con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        return con.execute("SELECT 1 FROM facts LIMIT 1").fetchone() is None
+    except sqlite3.DatabaseError:  # no facts table: nothing in it
+        return True
+    finally:
+        con.close()
+
+
+def _is_main(db: Path) -> bool:
+    """The store holomem is configured to use (`db_path`): the main store, where promote moves inbox facts (13)."""
+    from .. import config
+
+    return db.expanduser().resolve() == config.load().db_path.expanduser().resolve()
+
+
 def _too_new(found: dict) -> bool:
     from ..engine.history import HISTORY_SCHEMA_VERSION
 
@@ -390,6 +419,8 @@ def handle(doc: dict, db: Path) -> tuple[int, dict]:
         raise Refused("no_store", 3)
     if found is not None and _too_new(found):
         raise Refused("store_too_new", 3)
+    if creating and not _may_create(db, pair, found):  # 8.8, T-ID-08: only the side's own receiving store
+        raise Refused("bad_request")
     if op == "identify":
         store = _writer(db, found["hrr_dim"] if found else None,
                         quarantine=creating or (found is not None and found["role"] == bs.ROLE_RECEIVER))
@@ -424,6 +455,9 @@ def handle(doc: dict, db: Path) -> tuple[int, dict]:
             store.close()
     if found["base_id"] != doc["dst_base"]:  # 8.3 step 1, before the store is opened for writing (3.1)
         raise Refused("wrong_store")
+    if found["role"] != bs.ROLE_RECEIVER and not all(  # 8.8, T-ID-08: received facts only where they belong
+            o["kind"] in ("begin_run", "forget") or (o["kind"] == "promote_add" and _is_main(db)) for o in doc["ops"]):
+        raise Refused("not_a_receiver")
     store = _writer(db, found["hrr_dim"], quarantine=found["role"] == bs.ROLE_RECEIVER)
     try:
         receiver = bs.Receiver(store, pair=pair, generation=doc["generation"], epoch=doc["epoch"],

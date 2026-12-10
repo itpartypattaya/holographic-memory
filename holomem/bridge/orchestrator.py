@@ -467,7 +467,7 @@ class Orchestrator:
             elif not b_moved and ln["state"] != "active":  # row 12, or the receiver back where it was
                 plan.links.append((lid, {"state": "active", "reason": None}))
             return
-        if "revision" not in entry:  # the agreed revision, no longer sendable: nothing to carry
+        if "revision" not in entry and "valid_to_exact" not in entry:  # not sendable, not an end: nothing to carry
             return
         if ln["kind"] != "own":  # row 13: a foreign link carries nothing before the owner answers
             plan.questions.append((f"foreign_change|{lid}|{entry['fingerprint']}", "foreign_change", lid, ln["a"],
@@ -483,7 +483,13 @@ class Orchestrator:
             return
         if journal.asked(f"refused|{lid}|{entry['fingerprint']}"):
             return  # this revision was refused there before: the owner's question stands
-        plan.ops.append(self._change(ln, entry, a_side, b_label))
+        if stores[b_label]["role"] == "main":  # moved on into the person's own store: written only by them (8.8)
+            plan.questions.append((f"main_change|{lid}|{entry['fingerprint']}", "main_change", lid, ln["a"], ln["b"],
+                                   None))
+            return
+        op = self._change(ln, entry, a_side, b_label)
+        if op is not None:
+            plan.ops.append(op)
 
     def _forget_all(self, ln: dict, entry: dict, recv: dict, seen: Seen, stores: dict, plan: Plan) -> bool:
         """13: until step 3 is confirmed, a forget made in any of the three stores — the source, the inbox, the
@@ -509,22 +515,28 @@ class Orchestrator:
         plan.ops += forget_ops(ln, copies, confirmed[0], [w for w in copies if w not in gone])
         return True
 
-    def _change(self, ln: dict, entry: dict, a_side: str, b_label: str) -> Op:
-        """Rows 3-8 and 21: the operation that brings the receiver from the agreed state to the source's last one."""
+    def _change(self, ln: dict, entry: dict, a_side: str, b_label: str) -> Op | None:
+        """Rows 3-8 and 21: the operation that brings the receiver from the agreed state to the source's last one.
+        An entry without `revision` (an end of the agreed revision: its dates only, 7.2) can be nothing but an end;
+        None when it is not one."""
         expect = {"fact_id": ln["b_fact"], "version_id": ln["agreed_b_version"], "fingerprint": ln["agreed_b_fp"],
                   "status": ln["agreed_b_status"]}
         src = f"{ln['a']}@{entry['version_id']}"
         base = dict(dst=b_label, src_side=a_side, src=src, src_fp=entry["fingerprint"], target=ln["b_fact"],
                     expect=expect, link=ln["link_id"], detail={"a": _a_state(entry, ln["agreed_a_group"])})
-        rev, earlier = entry["revision"], ln["history"][:-1]
+        rev, earlier = entry.get("revision"), ln["history"][:-1]
         match = next((h for h in reversed(earlier) if (h[0], h[1]) == (entry["version_id"], entry["fingerprint"])),
                      None)
-        if match is not None and entry["status"] == "current":  # row 7: back to a revision the link agreed earlier
+        if match is not None and entry["status"] == "current" and rev is not None:  # row 7: back to one agreed earlier
             return Op(1, "revert", **base, fields={"restore_of": match[2]})
         agreed_now = entry.get("agreed_now")
         if entry["status"] == "ended" and ln["agreed_b_status"] == "current" and \
                 entry["core_fingerprint"] == ln["agreed_a_core"]:  # row 5: only the status and dates changed
-            return Op(1, "end", **base, fields={"valid_to": rev["valid_to"], "valid_to_exact": rev["valid_to_exact"]})
+            dates = rev if rev is not None else entry
+            return Op(1, "end", **base, fields={"valid_to": dates["valid_to"],
+                                                "valid_to_exact": dates["valid_to_exact"]})
+        if rev is None:
+            return None
         if ln["agreed_b_status"] == "ended":  # row 6 (and an ended revision changed again: written, then ended)
             return Op(1, "resume", **base, revision=rev)
         return Op(1, "correct" if agreed_now == "corrected" else "change", **base, revision=rev)  # rows 3, 4, 21
