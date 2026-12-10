@@ -38,8 +38,8 @@ from .journal import Journal
 PROTOCOL = "bridge/1"
 PAIR_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SIDES = ("holomem", "hermes")
-ROLES = ("source", "receiver")
-DONE = {"added", "linked", "changed", "corrected", "ended", "resumed", "reverted", "forgotten", "already"}
+ROLES = ("source", "receiver", "main")
+DONE = {"added", "linked", "changed", "corrected", "ended", "resumed", "reverted", "forgotten", "already", "bound", "moved"}
 FREEZES = {"wrong_generation", "epoch_mismatch", "rolled_back", "wrong_store"}
 UNUSABLE = {"no_store", "store_too_new", "internal_error"}
 LIVE = ("active", "diverged", "frozen", "forget_pending", "merge_question")  # links still watched
@@ -67,13 +67,34 @@ def journal_path(name: str) -> Path:
     return pair_dir(name) / "journal.db"
 
 
+def inbox_path(name: str) -> Path:
+    """holomem's receiving store of a pair (3.3): beside the journal, never where holomem's recall opens a store
+    (`memory_store.db`, `projects/<key>.db`) nor where a dream lists stores (`projects/*.db`)."""
+    return pair_dir(name) / "inbox.db"
+
+
 def create_pair(name: str, stores: list[dict], directions: list[str]) -> Path:
     """A pair's journal with its configuration (9.1): *stores* `{"label", "side", "role", "path", "endpoint"}` —
-    role `source` or `receiver`; endpoint None (holomem's own launcher with this interpreter, 6.2),
+    role `source`, `receiver` or `main` (holomem's main store, where the inbox's facts are moved on, 13); a holomem
+    receiver is the pair's inbox, `inbox_path(name)`, and a path given for it must be that one; the main store's
+    path defaults to holomem's configured store; endpoint None (holomem's own launcher with this interpreter, 6.2),
     `{"local": [argv...]}` or `{"ssh": {"host": ..., "command": [...], "client": [...]}}` —, *directions*
     `"<side>-><side>"`: per direction at least one source of the first side and exactly one receiver of the other.
     A new pair key, generation 1. PairError when the configuration does not hold together or the pair exists."""
+    from .. import config
+
     path = journal_path(name)
+    inbox = inbox_path(name).expanduser().resolve()
+    stores = [dict(s) for s in stores]
+    for store in stores:
+        if store.get("side") == "holomem" and store.get("role") == "receiver":
+            if store.get("path") and Path(store["path"]).expanduser().resolve() != inbox:
+                raise PairError("inbox_path")  # quarantine: anywhere else recall or a dream could read it
+            store["path"] = str(inbox)
+        if store.get("role") == "main" and not store.get("path"):
+            store["path"] = str(config.load().db_path)
+    if inbox == config.load().db_path.expanduser().resolve():
+        raise PairError("inbox_path")
     labels = [s.get("label") for s in stores]
     if len(set(labels)) != len(labels) or not all(isinstance(x, str) and x for x in labels):
         raise PairError("bad_store_labels")
@@ -92,6 +113,10 @@ def create_pair(name: str, stores: list[dict], directions: list[str]) -> Path:
         if not any(s["side"] == src and s["role"] == "source" for s in stores) or \
                 sum(s["side"] == dst and s["role"] == "receiver" for s in stores) != 1:
             raise PairError("bad_directions")
+    mains = [s for s in stores if s["role"] == "main"]
+    if len(mains) > 1 or any(s["side"] != "holomem" or not any(
+            r["side"] == "holomem" and r["role"] == "receiver" for r in stores) for s in mains):
+        raise PairError("bad_main")  # one main store, on the PC, beside the inbox (13)
     if path.exists():
         raise PairError("pair_exists")
     rows = [{**s, "path": str(Path(s["path"]).expanduser().resolve())} for s in stores]
@@ -206,13 +231,14 @@ class Seen:
     states: dict = field(default_factory=dict)       # label -> {fact_id: state}
     compares: dict = field(default_factory=dict)     # label -> {fact_id: same / same_core / different}
     unreadable: dict = field(default_factory=dict)   # label -> code
+    promote: dict = field(default_factory=dict)      # inbox label -> {fact_id: entry of export purpose promote}
 
 
 @dataclass
 class Op:
     """A write planned by the rules of 11. *revision* holds text: memory only, never journaled."""
 
-    phase: int                   # 0 forget, 1 end and other changes, 2 new facts (9.3 step 6)
+    phase: int                   # 0 forget, 1 end and other changes, 2 new facts (9.3 step 6), 3 promote (13)
     kind: str
     dst: str                     # label of the store written
     src_side: str
@@ -287,18 +313,27 @@ class Orchestrator:
                     seen.unreadable[label] = got
                     continue
                 seen.states[label] = {i["target"]: i["state"] for i in got["items"]}
+        has_main = any(s["role"] == "main" for s in stores.values())
         for label, store in stores.items():
-            if store["role"] != "receiver":
+            if store["role"] not in ("receiver", "main"):
                 continue
+            if has_main and store["role"] == "receiver" and store["side"] == "holomem" and bases.get(label):
+                got = self._read(store, bases[label], "export", generation=generation, linked=[], candidates=True,
+                                 purpose="promote")  # step 0 of 13: what the owner allowed to move on
+                if isinstance(got, str):
+                    seen.unreadable[label] = got
+                    continue
+                seen.promote[label] = {e["fact_id"]: e for e in got["facts"]}
             items = []
             for ln in links:
-                if ln["b_store"] != label:
-                    continue
-                item = {"target": ln["b_fact"]}
-                entry = seen.exports.get(ln["a_store"], {}).get(ln["a_fact"])
-                if entry and "revision" in entry and entry.get("fingerprint") != ln["agreed_a_fp"]:
-                    item["compare"] = entry["revision"]  # the source's new revision: compared there, code back
-                items.append(item)
+                if ln["b_store"] == label:
+                    item = {"target": ln["b_fact"]}
+                    entry = seen.exports.get(ln["a_store"], {}).get(ln["a_fact"])
+                    if entry and "revision" in entry and entry.get("fingerprint") != ln["agreed_a_fp"]:
+                        item["compare"] = entry["revision"]  # the source's new revision: compared there, code back
+                    items.append(item)
+                if ln["peer_store"] == label and ln["promote"]:  # the main copy of a promote under way
+                    items.append({"target": ln["peer_fact"]})
             if not items:
                 continue
             got = self._read(store, bases.get(label), "lookup", generation=generation, items=items)
@@ -338,8 +373,33 @@ class Orchestrator:
                     plan.ops.append(Op(2, "add", receiver, src_side, f"{address}@{entry['version_id']}",
                                        entry["fingerprint"], revision=entry["revision"],
                                        detail={"a_store": label, "a_fact": fact_id, "a": _a_state(entry, group)}))
+        busy = {op.link for op in plan.ops} | {q[2] for q in plan.questions}
+        for ln in journal.links():
+            if ln["state"] == "active" and ln["link_id"] not in busy and ln["b_store"] not in seen.unreadable:
+                self._plan_promote(journal, ln, seen, stores, bases, plan)
         plan.ops.sort(key=lambda op: op.phase)
         return plan
+
+    def _plan_promote(self, journal: Journal, ln: dict, seen: Seen, stores: dict, bases: dict, plan: Plan) -> None:
+        """13: the next step of moving the link's inbox copy on into the main store — step 1 for a copy whose
+        revision the owner allowed to move on (step 0's export), else the step after the last one confirmed."""
+        main = next((label for label, s in stores.items() if s["role"] == "main"), None)
+        if main is None or ln["b_store"] not in seen.promote:
+            return
+        if ln["promote"]:
+            op = promote_step(ln, bases)
+            if op is not None and not journal.asked(f"promote|{ln['link_id']}|{ln['promote_expect']['fingerprint']}"):
+                plan.ops.append(op)
+            return
+        entry = seen.promote[ln["b_store"]].get(ln["b_fact"])
+        if not entry or "revision" not in entry or entry["status"] not in ("current", "ended"):
+            return
+        if journal.asked(f"promote|{ln['link_id']}|{entry['fingerprint']}"):
+            return
+        expect = {"fact_id": ln["b_fact"], "version_id": entry["version_id"], "fingerprint": entry["fingerprint"],
+                  "status": entry["status"]}
+        plan.ops.append(Op(3, "promote_add", main, "holomem", f"{ln['b']}@{entry['version_id']}", entry["fingerprint"],
+                           revision=entry["revision"], link=ln["link_id"], detail={"expect": expect}))
 
     def _plan_link(self, journal: Journal, ln: dict, seen: Seen, stores: dict, bases: dict, plan: Plan) -> None:
         """The rules of 11 for one link, against the agreed state (never version_id alone)."""
@@ -349,6 +409,8 @@ class Orchestrator:
         a_side, b_side = stores[a_label]["side"], stores[b_label]["side"]
         if entry["status"] == "unsettled" or recv["status"] == "unsettled":
             return  # 8.8: nothing planned for that fact in this run
+        if ln["promote"] and self._forget_all(ln, entry, recv, seen, stores, plan):
+            return
         a_gone, b_gone = entry["status"] == "forgotten", recv["status"] == "forgotten"
         # forgets first, both directions (12.1)
         if a_gone and b_gone:
@@ -419,6 +481,30 @@ class Orchestrator:
         if journal.asked(f"refused|{lid}|{entry['fingerprint']}"):
             return  # this revision was refused there before: the owner's question stands
         plan.ops.append(self._change(ln, entry, a_side, b_label))
+
+    def _forget_all(self, ln: dict, entry: dict, recv: dict, seen: Seen, stores: dict, plan: Plan) -> bool:
+        """13: until step 3 is confirmed, a forget made in any of the three stores — the source, the inbox, the
+        main store — forgets the other two copies (T-PRM-04), under the conditions of 12.1. False: none is gone."""
+        lid = ln["link_id"]
+        peer = seen.states.get(ln["peer_store"], {}).get(ln["peer_fact"]) or {"status": "unknown"}
+        copies = copies_of(ln, stores)
+        found = {"a": entry, "b": recv, "m": peer}
+        gone = {w for w in copies if found[w]["status"] == "forgotten"}
+        if not gone:
+            return False
+        if gone == set(copies):
+            plan.links.append((lid, {"state": "forgotten", "reason": None, "promote": None}))
+            return True
+        if ln["kind"] != "own":
+            plan.questions.append((f"forget_foreign|{lid}", "forget_foreign", lid, ln["a"], ln["b"], ",".join(sorted(gone))))
+            return True
+        confirmed = [w for w in sorted(gone) if set(found[w].get("digests", [])) & set(copies[w]["digests"])]
+        if not confirmed:
+            plan.questions.append((f"forget_unconfirmed|{lid}|{','.join(sorted(gone))}", "forget_unconfirmed", lid,
+                                   ln["a"], ln["b"], ",".join(sorted(gone))))
+            return True
+        plan.ops += forget_ops(ln, copies, confirmed[0], [w for w in copies if w not in gone])
+        return True
 
     def _change(self, ln: dict, entry: dict, a_side: str, b_label: str) -> Op:
         """Rows 3-8 and 21: the operation that brings the receiver from the agreed state to the source's last one."""
@@ -540,6 +626,8 @@ class Orchestrator:
             states = Counter(ln["state"] for ln in links)
             out.append("links: " + (", ".join(f"{k} {n}" for k, n in sorted(states.items())) or "none"))
             for ln in links:
+                if ln["promote"] and ln["state"] in LIVE:
+                    out.append(f"  promote {ln['promote']} {ln['b']} -> {ln['peer']}")
                 if ln["state"] in ("forget_pending", "frozen", "diverged", "merge_question"):
                     out.append(f"  {ln['state']} {ln['a']} {ln['b']}" + (f" {ln['reason']}" if ln["reason"] else ""))
             sent = journal.intents("sent")
@@ -650,6 +738,49 @@ class Orchestrator:
         return (state.get("version_id"), state.get("digest")) == agreed
 
 
+def copies_of(ln: dict, stores: dict) -> dict:
+    """The copies of a link whose promote is under way (13): the source (a), the inbox (b), the main store (m) —
+    each with its store, fact, the address and version it was last agreed at, the hashes a forget names, and the
+    side a forget made there comes from."""
+    peer = ln["peer_state"] or {}
+    return {
+        "a": {"store": ln["a_store"], "fact": ln["a_fact"], "address": ln["a"], "version": ln["agreed_a_version"],
+              "fp": ln["agreed_a_fp"], "digest": ln["agreed_a_digest"], "group": ln["agreed_a_group"] or [],
+              "digests": ln["a_digests"], "side": stores[ln["a_store"]]["side"]},
+        "b": {"store": ln["b_store"], "fact": ln["b_fact"], "address": ln["b"], "version": ln["agreed_b_version"],
+              "fp": ln["agreed_b_fp"], "digest": ln["agreed_b_digest"], "group": ln["agreed_b_group"] or [],
+              "digests": ln["b_digests"], "side": stores[ln["b_store"]]["side"]},
+        "m": {"store": ln["peer_store"], "fact": ln["peer_fact"], "address": ln["peer"], "version": peer.get("version_id"),
+              "fp": peer.get("fingerprint"), "digest": peer.get("digest"), "group": peer.get("group") or [],
+              "digests": [peer["digest"]] if peer.get("digest") else [], "side": "holomem"},
+    }
+
+
+def forget_ops(ln: dict, copies: dict, origin: str, towards: list[str]) -> list[Op]:
+    """A forget made at the copy *origin*, carried to each of *towards* (12.2: the identity is the version the
+    link agreed there with its digest in that store's key; the merge group as agreed)."""
+    made = copies[origin]
+    return [Op(0, "forget", copies[w]["store"], made["side"], f"{made['address']}@{made['version']}", made["fp"],
+               target=copies[w]["fact"], link=ln["link_id"],
+               fields={"identity": {"version_id": copies[w]["version"], "digest": copies[w]["digest"]},
+                       "expect_group": copies[w]["group"]},
+               detail={"toward": w, "all": sorted(towards)}) for w in towards]
+
+
+def promote_step(ln: dict, bases: dict) -> Op | None:
+    """The step after the last one confirmed (13): bind after add, clear after bind."""
+    expect, ops = ln["promote_expect"], ln["promote_ops"] or {}
+    src = f"{ln['b']}@{expect['version_id']}"
+    if ln["promote"] == "added":
+        main = f"{ln['peer']}@{ln['peer_state']['version_id']}"
+        return Op(3, "promote_bind", ln["b_store"], "holomem", src, expect["fingerprint"], target=ln["b_fact"],
+                  expect=expect, fields={"main": main, "main_op": ops["add"]}, link=ln["link_id"])
+    if ln["promote"] == "bound":
+        return Op(3, "promote_clear", ln["b_store"], "holomem", src, expect["fingerprint"], target=ln["b_fact"],
+                  expect=expect, fields={"bind_op": ops["bind"]}, link=ln["link_id"])
+    return None
+
+
 def _a_state(entry: dict, group) -> dict:
     """The source's side of an agreed state (text-free)."""
     return {"version_id": entry["version_id"], "fingerprint": entry["fingerprint"],
@@ -675,6 +806,7 @@ class _Run:
         self.bases: dict[str, str] = {}
         self.epochs: dict[str, int] = {}
         self.fresh: set[str] = set()  # addresses forgotten by this run's own operations
+        self.forgot: dict[int, set[str]] = {}  # link -> copies forgotten by this run (a promote under way)
 
     def stop(self, code: str, label: str | None = None) -> None:
         self.report.code = code
@@ -814,7 +946,7 @@ class _Run:
         dst_base = self.bases[op.dst]
         src_base, _, rest = op.src.partition(":")
         fact, _, version = rest.partition("@")
-        if op.kind == "add":
+        if op.kind in ("add", "promote_add"):
             expected = None
         elif op.kind == "forget":
             ident = op.fields["identity"]
@@ -875,6 +1007,8 @@ class _Run:
         self.journal.set_store(op.dst, last_op=oid)  # its receipt is there now
         stored = {**intent, "detail": detail}
         self.settle(stored, result, target, answer, live=True)
+        if op.kind.startswith("promote_") or (op.kind == "forget" and "all" in op.detail):
+            return self.after_promote(op, result)
         if op.kind == "add" and result == "exists" and target is not None:  # row 1: name it as the copy
             follow = Op(2, "link", op.dst, op.src_side, op.src, op.src_fp, target=target["fact_id"],
                         expect={k: target[k] for k in ("fact_id", "version_id", "fingerprint", "status")},
@@ -905,6 +1039,16 @@ class _Run:
                     self.report.questions.append(f"add_refused {address} {result}")
             return
         ln = self.journal.link(intent["link_id"])
+        if kind.startswith("promote_"):
+            return self.settle_promote(ln, intent, result, target, live=live)
+        if kind == "forget" and "all" in detail and result in ("forgotten", "already"):
+            done = self.forgot.setdefault(ln["link_id"], set())
+            done.add(detail["toward"])
+            final = done >= set(detail["all"])
+            self.journal.set_link(ln["link_id"], state="forgotten" if final else "forget_pending",
+                                  promote=None if final else ln["promote"], reason=None, updated_run=self.run)
+            self.note_cleanup(intent, answer.get("scrub") or ("unknown" if live else "pending"), live)
+            return
         if kind == "forget":
             if result in ("forgotten", "already"):
                 self.journal.set_link(ln["link_id"], state="forgotten", reason=None, updated_run=self.run)
@@ -923,6 +1067,49 @@ class _Run:
                                 link_id=ln["link_id"], a=ln["a"], b=ln["b"], code=result, run=self.run):
                 self.report.questions.append(f"refused {ln['a']} {ln['b']} {result}")
         # changed_since, target_merged, target_forgotten: the receiver moved; the next run sees where it is
+
+    def settle_promote(self, ln: dict, intent: dict, result: str, target: dict | None, *, live: bool) -> None:
+        """13: the link records each confirmed step; after step 3 it names the main copy (its agreed state is
+        step 1's receipt), `origin_b` keeping the inbox address. A refusal is a question for the owner."""
+        kind, oid, lid = intent["kind"], intent["op_id"], ln["link_id"]
+        ops = dict(ln["promote_ops"] or {})
+        if kind == "promote_add" and result == "added":
+            store = intent["store"]
+            self.journal.set_link(lid, promote="added", peer=f"{self.bases[store]}:{target['fact_id']}",
+                                  peer_store=store, peer_fact=target["fact_id"], peer_state=target,
+                                  promote_expect=intent["detail"]["expect"], promote_ops={"add": oid},
+                                  updated_run=self.run)
+        elif kind == "promote_bind" and result == "bound":
+            self.journal.set_link(lid, promote="bound", promote_ops={**ops, "bind": oid}, updated_run=self.run)
+        elif kind == "promote_clear" and result in ("moved", "already"):
+            peer = ln["peer_state"]
+            self.journal.set_link(
+                lid, b=ln["peer"], b_store=ln["peer_store"], b_fact=ln["peer_fact"], agreed_b_version=peer["version_id"],
+                agreed_b_fp=peer["fingerprint"], agreed_b_status=peer["status"], agreed_b_digest=peer["digest"],
+                agreed_b_group=peer.get("group", []), b_digests=sorted(set(ln["b_digests"]) | {peer["digest"]}),
+                history=[[ln["agreed_a_version"], ln["agreed_a_fp"], peer["version_id"], peer["fingerprint"]]],
+                last_op_b=ops.get("add"), peer=None, peer_store=None, peer_fact=None, peer_state=None, promote=None,
+                promote_expect=None, promote_ops=None, updated_run=self.run)
+        elif result == "user_forgotten":  # the owner forgot the inbox copy: that forget goes on (T-PRM-03)
+            pass  # planned at once by after_promote, or by the next run's forgets (the inbox copy is gone)
+        else:  # exists / forgotten_here / ... at step 1, changed_since or not_approved at steps 2-3
+            expect = intent["detail"].get("expect") or ln["promote_expect"] or {}
+            if self.journal.ask(f"promote|{lid}|{expect.get('fingerprint')}", "promote_refused", link_id=lid, a=ln["b"],
+                                b=ln["peer"], code=result, run=self.run):
+                self.report.questions.append(f"promote_refused {ln['b']} {result}")
+
+    def after_promote(self, op: Op, result: str) -> bool:
+        """The next step at once (13), or, after `user_forgotten`, the forgets of the other two copies."""
+        ln = self.journal.link(op.link)
+        if op.kind == "forget":
+            return True
+        if result == "user_forgotten":
+            for follow in forget_ops(ln, copies_of(ln, self.stores), "b", ["m", "a"]):
+                if not self.send(follow):
+                    return False
+            return True
+        follow = promote_step(ln, self.bases) if result in ("added", "bound") else None
+        return self.send(follow) if follow is not None else True
 
     def adopt(self, ln: dict, a: dict, b: dict, oid: str | None) -> None:
         """The agreed state of a link (9.4): the source's state the operation stood for, and the target as the

@@ -978,7 +978,7 @@ def test_a_pair_is_made_with_a_key_and_holomems_launcher_needs_no_path(home):
 
     good = [{"label": "s", "side": "hermes", "role": "source", "path": str(home / "s.db"),
              "endpoint": {"local": ["hermes-endpoint", "--db", str(home / "s.db")]}},
-            {"label": "r", "side": "holomem", "role": "receiver", "path": str(home / "r.db")}]
+            {"label": "r", "side": "holomem", "role": "receiver"}]  # its path: the pair's inbox (3.3)
     for stores, directions, code in (
             (good, ["holomem->hermes"], "bad_directions"),       # no holomem source, no hermes receiver
             (good, ["hermes->hermes"], "bad_directions"),
@@ -995,6 +995,7 @@ def test_a_pair_is_made_with_a_key_and_holomems_launcher_needs_no_path(home):
     with Journal(path, readonly=True) as j:
         pair, stores = j.pair(), {s["label"]: s for s in j.stores()}
     assert pair["generation"] == 1 and len(bytes.fromhex(pair["pair_key"])) == 32 and not pair["frozen"]
-    assert _endpoint(stores["r"]).argv == (sys.executable, "-m", "holomem", "bridge", "endpoint", "--db",
-                                           str((home / "r.db").resolve()))
+    inbox = str((home / "home" / "bridge" / "q1" / "inbox.db").resolve())
+    assert stores["r"]["path"] == inbox
+    assert _endpoint(stores["r"]).argv == (sys.executable, "-m", "holomem", "bridge", "endpoint", "--db", inbox)
     assert _endpoint(stores["s"]).argv == ("hermes-endpoint", "--db", str(home / "s.db"))

@@ -37,7 +37,7 @@ def assert_absent(blob: bytes, texts=TEXTS) -> None:
 
 
 class World:
-    def __init__(self, tmp: Path, *, two_sources: bool = False, inbox_first: bool = False):
+    def __init__(self, tmp: Path, *, two_sources: bool = False, inbox_first: bool = False, main: bool = False):
         from holomem.bridge.orchestrator import create_pair
         from holomem.engine.home import home
 
@@ -45,14 +45,18 @@ class World:
         self.paths = {"src": tmp / "src" / "memory_store.db", "inbox": home() / "bridge" / PAIR / "inbox.db"}
         if two_sources:
             self.paths["src2"] = tmp / "src2" / "memory_store.db"
+        if main:  # holomem's own store, where the inbox's facts are moved on (13)
+            self.paths["main"] = home() / "memory_store.db"
         for label in self.paths:
             if label != "inbox" or inbox_first:
                 with self.store(label):
                     pass
         stores = [{"label": label, "side": "hermes", "role": "source", "path": str(path),
                    "endpoint": {"local": [sys.executable, "-m", "holomem", "bridge", "endpoint", "--db", str(path)]}}
-                  for label, path in self.paths.items() if label != "inbox"]
+                  for label, path in self.paths.items() if label not in ("inbox", "main")]
         stores.append({"label": "inbox", "side": "holomem", "role": "receiver", "path": str(self.paths["inbox"])})
+        if main:
+            stores.append({"label": "main", "side": "holomem", "role": "main"})
         self.journal_path = create_pair(PAIR, stores, ["hermes->holomem"])
         self.hooks: list = []
         self.requests: list[tuple[str, dict]] = []  # (store label, request) — the pipe: may hold text
@@ -66,7 +70,12 @@ class World:
         from holomem.engine.store import MemoryStore
         from holomem.memory import LocalTime
 
-        store = MemoryStore(self.paths[label], tz=LocalTime())
+        if label == "inbox":  # opened as only the endpoint opens it: quarantined, no vectors (12.5)
+            from holomem.bridge.endpoint import _quarantined
+
+            store = _quarantined()(self.paths[label], tz=LocalTime())
+        else:
+            store = MemoryStore(self.paths[label], tz=LocalTime())
         try:
             yield store
         finally:
@@ -105,6 +114,13 @@ class World:
                 raise ValueError(how)
             if approve:
                 self.approve(s, fact)
+
+    def allow_move(self, fact: int) -> str:
+        """The owner's "allow moving on" of an inbox copy (5, 13)."""
+        from holomem.bridge_store import record_move
+
+        with self.store("inbox") as s:
+            return record_move(s, PAIR, fact)
 
     def rows(self, label: str, sql: str, params=()) -> list[dict]:
         with self.store(label) as s:

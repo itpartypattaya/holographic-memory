@@ -89,7 +89,13 @@ _SCHEMA = (
     history          TEXT NOT NULL DEFAULT '[]',  -- JSON [[a_version, a_fp, b_version, b_fp], ...]: agreed pairs
     last_op_a        TEXT,
     last_op_b        TEXT,
-    peer             TEXT,                    -- promote (F4)
+    peer             TEXT,                    -- promote (13): the main copy's address while it is moved on
+    peer_store       TEXT,
+    peer_fact        INTEGER,
+    peer_state       TEXT,                    -- JSON: the main copy as promote_add's receipt left it
+    promote          TEXT,                    -- null / added / bound: the step of 13 last confirmed
+    promote_expect   TEXT,                    -- JSON: the inbox revision step 0 emitted (expect of steps 2, 3)
+    promote_ops      TEXT,                    -- JSON {"add": op_id, "bind": op_id}
     state            TEXT NOT NULL,           -- active / frozen / diverged / forget_pending / merge_question /
                                               -- unlinked / forgotten
     reason           TEXT,
@@ -116,7 +122,10 @@ _SCHEMA = (
 )""",
 )
 _JSON = {"directions", "endpoint", "expect", "detail", "agreed_a_group", "agreed_b_group", "a_digests", "b_digests",
-         "history", "counts"}
+         "history", "counts", "peer_state", "promote_expect", "promote_ops"}
+# columns a later phase added to `links`: a journal made before gets them on its next open (additive)
+_LINK_COLUMNS = {"peer_store": "TEXT", "peer_fact": "INTEGER", "peer_state": "TEXT", "promote": "TEXT",
+                 "promote_expect": "TEXT", "promote_ops": "TEXT"}
 
 
 def now() -> str:
@@ -159,6 +168,10 @@ class Journal:
             self._con.execute("PRAGMA journal_mode = DELETE")
             for statement in _SCHEMA:
                 self._con.execute(statement)
+            have = {row[1] for row in self._con.execute("PRAGMA table_info(links)")}
+            for column, kind in _LINK_COLUMNS.items():
+                if column not in have:
+                    self._con.execute(f"ALTER TABLE links ADD COLUMN {column} {kind}")
             _restrict(self.path)
         self._con.row_factory = sqlite3.Row
         self.readonly = readonly

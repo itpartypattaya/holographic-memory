@@ -16,8 +16,9 @@ Nothing the engine prints or logs reaches the streams: stdout and stderr are tak
 (a warning could quote a value, and stdout is the answer's alone). An exception inside is `internal_error`, by its
 code only (2.3).
 
-Not here (phase F4, promote): `export` with `purpose: promote` and the kinds `promote_add`, `promote_bind`,
-`promote_clear` are answered `unknown_op`.
+Promote (13, phase F4): `export` with `purpose: promote` answers only from the pair's receiving store (the inbox),
+and the kinds `promote_add` (the main store), `promote_bind` and `promote_clear` (the inbox) are applied like the others.
+The inbox is opened without vectors: it builds none, neither HRR vectors nor search by meaning (12.5).
 """
 from __future__ import annotations
 
@@ -49,8 +50,7 @@ IDENTITY = {"version_id", "digest"}
 LINKED = {"fact_id", "agreed_version", "agreed_fingerprint", "agreed_core_fingerprint"}
 LOOKUP_ITEM = {"op_id", "target", "compare"}
 _SRC = {"op_id", "kind", "src", "src_fingerprint"}
-# Each kind of 8.3: (required, optional). The promote kinds are known to the specification (their fields are not
-# unknown fields) but not to this release: `unknown_op` (phase F4).
+# Each kind of 8.3: (required, optional).
 KINDS = {
     "begin_run": ({"op_id", "kind", "expect_epoch", "last_op"}, set()),
     "add": (_SRC | {"revision"}, set()),
@@ -61,12 +61,11 @@ KINDS = {
     "resume": (_SRC | {"revision", "target", "expect"}, {"restore_of"}),
     "revert": (_SRC | {"target", "expect", "restore_of"}, set()),
     "forget": (_SRC | {"target", "identity", "expect_group"}, set()),
+    "promote_add": (_SRC | {"revision"}, set()),
+    "promote_bind": (_SRC | {"target", "expect", "main", "main_op"}, set()),
+    "promote_clear": (_SRC | {"target", "expect", "bind_op"}, set()),
 }
-LATER_KINDS = {
-    "promote_add": _SRC | {"revision"},
-    "promote_bind": _SRC | {"target", "expect", "main", "main_op"},
-    "promote_clear": _SRC | {"target", "expect", "bind_op"},
-}
+LATER_KINDS: dict = {}
 _ANY_HEADER = set().union(*(req | opt for req, opt in HEADERS.values()))
 _ANY_OP = set().union(*(req | opt for req, opt in KINDS.values()), *LATER_KINDS.values())
 
@@ -138,8 +137,6 @@ def parse(raw: bytes) -> dict:
     if op == "apply" and isinstance(doc.get("ops"), list):
         if any(isinstance(o, dict) and isinstance(o.get("kind"), str) and o["kind"] not in KINDS for o in doc["ops"]):
             raise Refused("unknown_op")
-    if op == "export" and doc.get("purpose") == "promote":  # known, not implemented here: phase F4
-        raise Refused("unknown_op")
     # step 5: missing fields, types, ranges
     _check(doc)
     return doc
@@ -217,7 +214,8 @@ def _check_revision(rev, *, kind: str) -> None:
         _need(end is not None and (not start or end > start or (end == start and not rev["valid_to_exact"])))
 
 
-_EXPECT_STATUS = {"resume": ("ended",), "revert": _STATUSES}  # every other kind: current (8.8)
+# every other kind: current (8.8); an inbox copy may be moved on as it ended (13)
+_EXPECT_STATUS = {"resume": ("ended",), "revert": _STATUSES, "promote_bind": _STATUSES, "promote_clear": _STATUSES}
 
 
 def _check_expect(expect, target, kind: str) -> None:
@@ -245,6 +243,10 @@ def _check_op(o) -> None:
         _need(_int(o["restore_of"], 1))
     if kind == "end":
         _need(_day(o["valid_to"]) and isinstance(o["valid_to_exact"], bool))
+    if kind == "promote_bind":
+        _need(_text(o["main"], _ADDRESS) and _text(o["main_op"], _OP_ID))
+    if kind == "promote_clear":
+        _need(_text(o["bind_op"], _OP_ID))
     if kind == "forget":
         identity = o["identity"]
         _fields(identity, IDENTITY)
@@ -276,7 +278,7 @@ def _check(doc: dict) -> None:
     elif op == "export":
         _need(doc["store"] is None or _text(doc["store"], _HEX32))
         _need(_int(doc["generation"]) and isinstance(doc.get("candidates", False), bool))
-        _need("purpose" not in doc)  # promote is answered at step 4; no other purpose exists
+        _need(doc.get("purpose", "promote") == "promote")  # absent (send) or promote (7.1)
         linked = doc["linked"]
         _need(isinstance(linked, list))
         for entry in linked:
@@ -323,7 +325,7 @@ def _too_new(found: dict) -> bool:
     return value.isdigit() and int(value) > HISTORY_SCHEMA_VERSION
 
 
-def _writer(db: Path, hrr_dim: int | None = None):
+def _writer(db: Path, hrr_dim: int | None = None, *, quarantine: bool = False):
     """The store opened for writing: with its own hrr_dim (another one would re-encode every vector; the
     configured one only for a store that records none), the person's trust, the machine's timezone (8.8)."""
     from .. import config
@@ -331,7 +333,20 @@ def _writer(db: Path, hrr_dim: int | None = None):
     from ..memory import LocalTime
 
     cfg = config.load()
-    return MemoryStore(db, default_trust=cfg.default_trust, hrr_dim=hrr_dim or cfg.hrr_dim, tz=LocalTime())
+    kind = _quarantined() if quarantine else MemoryStore
+    return kind(db, default_trust=cfg.default_trust, hrr_dim=hrr_dim or cfg.hrr_dim, tz=LocalTime())
+
+
+def _quarantined():
+    from ..engine.store import MemoryStore
+
+    class Quarantined(MemoryStore):
+        """The pair's receiving store (the inbox): no HRR vector is made of its text, not even when it is opened
+        (12.5); search by meaning never reaches it (it is opened by nothing but this endpoint)."""
+
+        _hrr_available = property(lambda self: False, lambda self, value: None)
+
+    return Quarantined
 
 
 def _reader(db: Path):
@@ -376,7 +391,8 @@ def handle(doc: dict, db: Path) -> tuple[int, dict]:
     if found is not None and _too_new(found):
         raise Refused("store_too_new", 3)
     if op == "identify":
-        store = _writer(db, found["hrr_dim"] if found else None)
+        store = _writer(db, found["hrr_dim"] if found else None,
+                        quarantine=creating or (found is not None and found["role"] == bs.ROLE_RECEIVER))
         try:
             try:
                 return 0, {"protocol": PROTOCOL, "side": bs.SIDE, **bs.identify(store, pair, create=creating)}
@@ -394,17 +410,21 @@ def handle(doc: dict, db: Path) -> tuple[int, dict]:
         finally:
             store.close()
     if op == "export":
-        if found["role"] == bs.ROLE_RECEIVER:  # 8.8, T-ID-04 (promote, F4, never gets here)
+        promote = doc.get("purpose") == "promote"
+        if found["role"] == bs.ROLE_RECEIVER and not promote:  # 8.8, T-ID-04
             raise Refused("not_a_source")
+        if promote and found["role"] != bs.ROLE_RECEIVER:  # only the inbox moves facts on (13)
+            raise Refused("bad_request")
         store = _reader(db)
         try:
-            answer = bs.export(store, pair, linked=doc["linked"], candidates=doc.get("candidates", False))
+            answer = bs.export(store, pair, linked=doc["linked"], candidates=doc.get("candidates", False),
+                               purpose=doc.get("purpose"))
             return 0, {"protocol": PROTOCOL, "side": bs.SIDE, **answer}
         finally:
             store.close()
     if found["base_id"] != doc["dst_base"]:  # 8.3 step 1, before the store is opened for writing (3.1)
         raise Refused("wrong_store")
-    store = _writer(db, found["hrr_dim"])
+    store = _writer(db, found["hrr_dim"], quarantine=found["role"] == bs.ROLE_RECEIVER)
     try:
         receiver = bs.Receiver(store, pair=pair, generation=doc["generation"], epoch=doc["epoch"],
                                src_side=doc["src_side"], dst_base=doc["dst_base"])

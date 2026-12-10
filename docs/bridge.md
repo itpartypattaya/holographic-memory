@@ -3,8 +3,10 @@
 Status: **in implementation** (revision 3, 2026-12-10: `op_id` carries the run's epoch, the F1 and F2 readings made
 normative, unsettled facts, see 8.8). Implemented: phase F1 (identity, receipts, `begin_run`, `add`, `link`,
 `lookup`) and phase F2 (the endpoint, `export`, the receiving role and every receiver kind but promote) in both
-holomem and holographic (Hermes), and phase F6, the transport, in holomem; no orchestrator runs them yet. Each rule
-names the test that holds or will hold it (section 15). The same text goes to both plugins' `docs/bridge.md`; the two
+holomem and holographic (Hermes); in holomem also phase F6 (the transport), phase F3 (the orchestrator `holomem
+bridge sync|status|rebind`: journal, links, runs, recovery, epochs, the comparison rules, forgets both ways, cleanup)
+and phase F4 (the inbox as a quarantine, promote into the main store). Each rule names the test that holds or will
+hold it (section 15). The same text goes to both plugins' `docs/bridge.md`; the two
 plugins share this specification and its fixtures, never code.
 
 Two independent memory plugins keep facts in their own SQLite stores: **holographic-memory** (`holomem`, for Claude
@@ -121,8 +123,8 @@ label (`profile`, `inbox`, …) and the number.
 | holomem | the global store; project stores only when named | the **inbox** `~/.holographic/bridge/<pair>/inbox.db` |
 
 - Neither receiving store lives where its own side or a dream lists stores: not under `holographic-users/`,
-  `holographic-chats/` (Hermes lists those, `__init__.py:1483-1485`) nor under `~/.holographic/projects/`
-  (agent-dreaming takes every `projects/*.db` as a profile) (T-PRIV-07).
+  `holographic-chats/` (Hermes lists those in `backup_paths`, `__init__.py` around line 1490) nor under
+  `~/.holographic/projects/` (agent-dreaming takes every `projects/*.db` as a profile) (T-PRIV-07).
 - **Invariant v1:** nothing moves from the Hermes received store into a store of wider audience, by any path. Only
   holomem's inbox has a way on (`promote`, 13), because on the PC the main store has the same readers.
 - A receiving store does not send text: `export` from it is refused with `not_a_source`, except `purpose: promote` on

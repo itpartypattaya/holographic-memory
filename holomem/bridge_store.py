@@ -29,8 +29,10 @@ STORE_ID_KEY = "bridge_store_id"
 STORE_ID_NONE = "store_id: none (not used by the bridge yet)"
 TARGET_FORGOTTEN = "target_forgotten"
 ROLE_RECEIVER = "receiver"
-# docs/bridge.md 8.3; promote_add, promote_bind and promote_clear are phase F4
-WRITE_KINDS = ("begin_run", "add", "link", "change", "correct", "end", "resume", "revert", "forget")
+# docs/bridge.md 8.3; promote_add, promote_bind and promote_clear: phase F4 (13)
+WRITE_KINDS = ("begin_run", "add", "link", "change", "correct", "end", "resume", "revert", "forget", "promote_add",
+               "promote_bind", "promote_clear")
+MOVED = "moved"
 DECISIONS = ("send", "exclude", "move")
 RULE_KINDS = ("exclude_entity", "exclude_category")
 DIRECTIONS = ("hermes->holomem", "holomem->hermes")
@@ -442,6 +444,19 @@ def record_approval(store, pair: str, fact_id: int, fingerprint_: str, decision:
                      (pair, int(fact_id), fingerprint_, batch_id, decision, store._now(), decided_by))
 
 
+def record_move(store, pair: str, fact_id: int, *, decided_by: str = "local", batch_id: str | None = None) -> str:
+    """The owner's "allow moving on" (5, 13) for the inbox copy's revision as it is now: a `move` approval of its
+    current fingerprint, in the pair's receiving store only (ValueError elsewhere: the main store and a Hermes
+    store have no promote). Returns the fingerprint approved. Who may decide is the caller's to check (5.3)."""
+    if role(store, pair) != ROLE_RECEIVER:
+        raise ValueError("a move approval belongs to the pair's inbox")
+    now = state(store, int(fact_id))
+    if now["status"] not in ("current", "ended"):
+        raise ValueError("only a fact the inbox holds can be moved on")
+    record_approval(store, pair, fact_id, now["fingerprint"], "move", decided_by=decided_by, batch_id=batch_id)
+    return now["fingerprint"]
+
+
 def withdraw_approval(store, pair: str, fact_id: int, fingerprint_: str, decision: str = "send") -> None:
     """Take a decision back (5.2: it stops new revisions, never the forget of copies already sent)."""
     with store._lock, store._tx():
@@ -498,26 +513,33 @@ def _past_fingerprint(store, key: bytes, row) -> str:
     return fingerprint(key, rev, [])
 
 
-def export(store, pair: str, *, side: str = SIDE, linked: list[dict] = (), candidates: bool = False) -> dict:
+def export(store, pair: str, *, side: str = SIDE, linked: list[dict] = (), candidates: bool = False,
+           purpose: str | None = None) -> dict:
     """Read only (7): the header and, for every fact asked for (*linked*, with the agreed state) and, with
     *candidates*, every fact with a `send` approval not linked yet, its status. Facts, approvals, rules and
     tombstones are read in ONE snapshot, and a revision's text is put in the answer only after its fingerprint, the
     approvals and the rules of that snapshot let it out (T-EXP-01): a `send` approval of exactly this fingerprint, or
-    an end of the agreed revision (the core fingerprint is the agreed one; 5.2)."""
+    an end of the agreed revision (the core fingerprint is the agreed one; 5.2).
+    *purpose* `promote` (13, the holomem inbox only): the `move` approvals take the place of `send`, and the rules of
+    the pair (which are about sending to the other side) do not apply: the text read is the text the owner allowed
+    to move on, read in the same snapshot (T-PRM-01)."""
+    decision = "move" if purpose == "promote" else "send"
     with _one_snapshot(store):
         head = _header(store, pair)
         decisions = _decisions(store, pair)
-        rules = _rules(store, pair, side)
+        rules = _rules(store, pair, side) if decision == "send" else {kind: set() for kind in RULE_KINDS}
         asked = {int(entry["fact_id"]) for entry in linked}
         wanted = [(int(entry["fact_id"]), entry) for entry in linked]
         if candidates:
             wanted += [(fact_id, None) for fact_id in sorted(decisions)
-                       if decisions[fact_id].get("send") and fact_id not in asked]
-        facts = [_export_fact(store, fact_id, agreed, decisions.get(fact_id, {}), rules) for fact_id, agreed in wanted]
+                       if decisions[fact_id].get(decision) and fact_id not in asked]
+        facts = [_export_fact(store, fact_id, agreed, decisions.get(fact_id, {}), rules, decision)
+                 for fact_id, agreed in wanted]
     return {**head, "facts": facts}
 
 
-def _export_fact(store, fact_id: int, agreed: dict | None, decided: dict[str, set[str]], rules: dict) -> dict:
+def _export_fact(store, fact_id: int, agreed: dict | None, decided: dict[str, set[str]], rules: dict,
+                 decision: str = "send") -> dict:
     if unsettled(store, fact_id):
         return {"fact_id": fact_id, "status": "unsettled"}
     head = store._head_version(fact_id)
@@ -527,13 +549,13 @@ def _export_fact(store, fact_id: int, agreed: dict | None, decided: dict[str, se
             return {"fact_id": fact_id, "status": "merged_into", **({"into": now["into"]} if "into" in now else {})}
         return now  # forgotten (with its digests) or unknown
     rev, keys = revision_of(store, fact_id, head)
-    if decided.get("exclude") or rev["category"] in rules["exclude_category"] or \
+    if (decision == "send" and decided.get("exclude")) or rev["category"] in rules["exclude_category"] or \
             set(keys) & rules["exclude_entity"]:
         return {"fact_id": fact_id, "status": "excluded"}
     key = _key(store)
     fp, core = fingerprint(key, rev, keys), core_fingerprint(key, rev)
     version_id = int(head["version_id"])
-    approved = fp in decided.get("send", set())
+    approved = fp in decided.get(decision, set())
     if agreed is None:  # approved, never sent
         if not approved:
             return {"fact_id": fact_id, "status": "changed_since_approval", "version_id": version_id}
@@ -627,30 +649,31 @@ class Receiver:
                 result, target, before, *more = getattr(self, f"_{kind}")(op)
                 extra = more[0] if more else {}
                 now = state(store, target) if target is not None else None
-                self._write_receipt(op, result, target, before, now)
+                self._write_receipt(op, result, target, before, now, peer=extra.get("_peer"),
+                                    moved=extra.get("_moved", False))
         answer: dict = {"op_id": oid, "result": result}
         if now is not None:
             answer["target"] = now
-        if kind == "forget" and result in ("forgotten", "already"):
+        if (kind == "forget" and result in ("forgotten", "already")) or (kind == "promote_clear" and result == MOVED):
             # the file rewrite runs after its transaction (12.4); a forget of a gone fact retries a rewrite another
             # process blocked before (forget_fact's own rule), so the orchestrator's retry learns where it stands
             answer["scrub"] = "done" if store.scrub() else "pending"
-        answer.update(extra)
+        answer.update({k: v for k, v in extra.items() if not k.startswith("_")})
         return answer
 
     def _write_receipt(self, op: dict, result: str, target: int | None, before: int | None, now: dict | None,
-                       *, src: tuple | None = None) -> None:
+                       *, src: tuple | None = None, peer: str | None = None, moved: bool = False) -> None:
         store, now = self.store, now or {}
         src_base, src_fact, src_version = src or _address(op["src"])
         group = now.get("group")
         # the target gone in this very transaction: its receipt says so like every earlier one (8.4, T-RCP-02)
-        flags = TARGET_FORGOTTEN if now.get("status") == "forgotten" else ""
+        flags = ",".join(([TARGET_FORGOTTEN] if now.get("status") == "forgotten" else []) + ([MOVED] if moved else []))
         store._write(
             f"INSERT INTO bridge_receipts ({', '.join(_RECEIPT_COLUMNS)}) VALUES "
             f"({', '.join('?' * len(_RECEIPT_COLUMNS))})",
             (op["op_id"], self.pair, self.generation, op["kind"], self.src_side, src_base, src_fact, src_version,
              self.dst_base, target, before, now.get("version_id"), now.get("fingerprint"), now.get("status"),
-             now.get("digest"), None if group is None else json.dumps(group), None, result, flags, store._now()))
+             now.get("digest"), None if group is None else json.dumps(group), peer, result, flags, store._now()))
 
     def _begin_run(self, op: dict, head: dict) -> dict:
         """10.2, after the repeat: generation (lower refused, higher recorded), last operation (missing receipt:
@@ -895,6 +918,54 @@ class Receiver:
             return "group_changed", target, before
         done = store.forget_fact(target)
         return "forgotten", target, before, {"merged_copies": list(done.get("merged_copies", []))}
+
+    # -- promote (13): three requests, each to the store it writes -----------------------------------------------
+
+    def _promote_add(self, op: dict) -> tuple:
+        """Step 1, in the main store: exactly as `add` (its guards: exists, forgotten_here, past_version_here,
+        merged_here, screened)."""
+        return self._add(op)
+
+    def _moved_approved(self, target: int, fingerprint: str) -> bool:
+        return bool(_table_ready(self.store, "bridge_approvals") and self.store._one(
+            "SELECT 1 FROM bridge_approvals WHERE pair = ? AND fact_id = ? AND fingerprint = ? AND decision = 'move'",
+            (self.pair, target, fingerprint)))
+
+    def _promote_bind(self, op: dict) -> tuple:
+        """Step 2, in the inbox: the inbox copy is still the revision shown (`expect`, else changed_since) and the
+        owner's `move` approval of it stands (else not_approved). Nothing written but the receipt, whose `peer` is
+        the main copy's address."""
+        target, before, refused = self._expected(op)
+        if refused:
+            return refused, target, before
+        if not self._moved_approved(target, op["expect"]["fingerprint"]):
+            return "not_approved", target, before
+        return "bound", target, before, {"_peer": op["main"]}
+
+    def _promote_clear(self, op: dict) -> tuple:
+        """Step 3, in the inbox: its own step 2 must be there (`bind_op`, bound, for this target; else not_approved);
+        an inbox copy the owner forgot meanwhile (a tombstone, and no `moved` receipt) is user_forgotten — that
+        forget is the owner's and goes on to the other copies; a copy not in `expect` is changed_since. Then the
+        inbox copy is forgotten in this very transaction and the receipt flagged `moved`: only a transaction that
+        itself deletes the still-existing copy of the expected revision sets it (T-PRM-02). A clear after another
+        clear already moved the copy is `already`, without the flag."""
+        store, target = self.store, int(op["target"])
+        bind = self.receipt(op["bind_op"])
+        if bind is None or bind["kind"] != "promote_bind" or bind["result"] != "bound" or \
+                bind["target_fact_id"] != target or bind["pair"] != self.pair:
+            head = store._head_version(target)
+            return "not_approved", target, int(head["version_id"]) if head is not None else None
+        head = store._head_version(target)
+        before = int(head["version_id"]) if head is not None else None
+        if head is None and store._one("SELECT 1 FROM forgotten WHERE fact_id = ?", (target,)):
+            moved = store._one("SELECT 1 FROM bridge_receipts WHERE dst_base = ? AND target_fact_id = ? AND kind = "
+                               "'promote_clear' AND instr(',' || flags || ',', ',moved,') > 0", (self.dst_base, target))
+            return ("already" if moved else "user_forgotten"), target, before
+        target, before, refused = self._expected(op)
+        if refused:
+            return refused, target, before
+        done = store.forget_fact(target)
+        return MOVED, target, before, {"_moved": True, "merged_copies": list(done.get("merged_copies", []))}
 
     def _repeat(self, found: dict) -> dict:
         then: dict = {"result": found["result"]}

@@ -120,7 +120,9 @@ def test_t_wire_01_the_control_request_is_accepted(tmp_path, home):
     # an unknown key where the fixtures do not put one: identity, a lookup item, a linked entry, a compare
     (lambda d: d["ops"][0].__setitem__("identity", {"version_id": 1, "digest": "0" * 64, "x": 1}), "unknown_field"),
     (lambda d: d["ops"][0]["revision"].update(note=1), "unknown_field"),
-    (lambda d: d["ops"][0].update(kind="promote_add"), "unknown_op"),  # phase F4
+    (lambda d: d["ops"][0].update(kind="promote_bind"), "unknown_field"),  # `revision` is no field of a bind
+    (lambda d: (d["ops"][0].update(kind="promote_add"), d["ops"][0].pop("revision")), "bad_request"),
+    (lambda d: d["ops"][0].update(kind="promote_move"), "unknown_op"),
     (lambda d: d.update(op="rewrite"), "unknown_op"),
     (lambda d: d.update(op="rewrite", note=1), "unknown_field"),  # no op knows that key
     (lambda d: d.pop("epoch"), "bad_request"),
@@ -160,7 +162,8 @@ def test_t_wire_02_derived_defects_get_the_code_of_their_step(tmp_path, home, ch
                                                           "agreed_fingerprint": "f1:" + "0" * 64,
                                                           "agreed_core_fingerprint": "c1:" + "0" * 64}]),
      "unknown_field"),
-    (request("export", store=BASE, generation=1, purpose="promote"), "unknown_op"),  # phase F4
+    (request("export", store=BASE, generation=1, purpose="promote"), "bad_request"),  # `linked` required
+    (request("export", store=BASE, generation=1, linked=[], purpose="promote"), "bad_request"),  # not an inbox
     (request("export", store=BASE, generation=1), "bad_request"),  # `linked` is required, may be empty (8.8)
     (request("export", store=BASE, generation=1, linked=[], purpose="send"), "bad_request"),
     (request("identify", create="yes"), "bad_request"),
