@@ -204,7 +204,9 @@ not saying the fact is true. The full rules are in [`docs/bridge.md`](docs/bridg
    `C:/Program Files/Git/home/...` before holomem sees it (or set `MSYS_NO_PATHCONV=1` first).
 2. `holomem bridge pair-add <pair> --config <file>.json` makes each pair.
 3. `holomem bridge sync <pair> --dry-run` shows what a run would do and changes nothing; `holomem bridge sync <pair>`
-   runs it. Put it on a schedule (Task Scheduler, cron) to keep the copies in step.
+   runs it. Put it on a schedule (Task Scheduler, cron) to keep the copies in step. On Windows run it through the
+   `pythonw.exe` beside holomem's Python (`pythonw -I -m holomem bridge sync <pair>`): no console window, and the
+   `ssh` it starts opens none either.
 4. The decisions are asked by the nightly dream of [agent-dreaming](https://github.com/itpartypattaya/agent-dreaming)
    (its fact bridge question, «мост»), or directly: `holomem bridge candidates <pair>` counts what waits,
    `holomem bridge show <pair> [--purpose move]` shows the next batch — at most 10 facts of one topic — and

@@ -98,8 +98,10 @@ def call(endpoint: Local | Ssh, request: dict, *, timeout: float = DEFAULT_TIMEO
         raise ValueError(f"bridge request of {len(data)} bytes is over the limit of {MAX_BYTES}")
     argv = endpoint.argv() if isinstance(endpoint, Ssh) else list(endpoint.argv)
     try:
+        # Windows: no console window of its own — a scheduled run (pythonw) would flash one at every call
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                **({} if _WINDOWS else {"start_new_session": True}))
+                                **({"creationflags": subprocess.CREATE_NO_WINDOW} if _WINDOWS
+                                   else {"start_new_session": True}))
     except OSError:
         return TransportFailed("launch_failed")
     try:
@@ -167,7 +169,8 @@ def _kill_tree(proc: subprocess.Popen) -> None:
             taskkill = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
             try:
                 subprocess.run([taskkill, "/F", "/T", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=_REAP)
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=_REAP,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
             except (OSError, subprocess.SubprocessError):
                 pass  # no taskkill or it hung: at least the endpoint itself goes below
         proc.kill()
