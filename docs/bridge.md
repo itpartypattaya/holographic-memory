@@ -415,7 +415,7 @@ rules and tombstones are read in **one snapshot**. For every fact asked for or a
 
 | `status` | Meaning | Text? |
 |---|---|---|
-| `current` / `ended` | the fact; `revision`, `fingerprint`, `core_fingerprint`, `digest` included | only if sendable: its fingerprint has a `send` approval (`move` for `purpose: promote`), or it is an end of the agreed revision (5.2) |
+| `current` / `ended` | the fact; `fingerprint`, `core_fingerprint`, `digest`; `revision` only when sendable | `revision` (the text) only when **its own fingerprint** has a `send` approval (`move` for `purpose: promote`). An end of the agreed revision (5.2) travels without text: the entry carries `valid_to` and `valid_to_exact` instead of `revision` (revision 3, review of F2) |
 | `newer_unapproved` | linked, but its revision moved on and the new one is not approved | no |
 | `changed_since_approval` | approved, never sent, and it changed since | no |
 | `excluded` | a rule or an `exclude` decision covers it | no |
@@ -603,7 +603,7 @@ place; T-APL-02: `end` kept the head id). `forget` has no `expect` (12.2).
 | `rolled_back` | `begin_run`: the receipt of `last_op` is missing (10.2) | nothing |
 | `epoch_mismatch`, `wrong_generation` | the store is not where the orchestrator thinks | nothing |
 | `wrong_store`, `same_store` | another file at the path; two ends of one file | nothing |
-| `no_store`, `store_too_new`, `not_a_source`, `not_owner`, `internal_error` | set-up and endpoint errors | nothing |
+| `no_store`, `store_too_new`, `not_a_source`, `not_a_receiver`, `not_owner`, `internal_error` | set-up and endpoint errors | nothing |
 | `bad_request`, `unknown_field`, `unknown_op`, `protocol_mismatch` | the request (6.1) | nothing |
 | `transport_failed`, `frozen`, `busy` | the orchestrator's own (no answer; pair frozen; another run holds the lock) | — |
 
@@ -637,6 +637,17 @@ The two F1 implementations agreed on these readings where revision 2 was silent;
 - **`link`** checks the whole `expect` first — a forgotten or merged target is `changed_since` with its state — and
   then the text, compared literally (no trimming): `not_same_text`.
 - **`compare`** against a target with no revision (forgotten, merged, unknown, unsettled) is `different`.
+- **An endpoint writes only into a store meant for it** (review of F2: a mistaken or hostile orchestrator could
+  otherwise write received facts into a shared store, which a group then reads). `apply` on a store without
+  `bridge_role:<pair>` = `receiver` accepts only `begin_run`, `forget` (a forget carried back to a source) and, on
+  holomem, `promote_add` into the store configured as the main store; any other kind there refuses the whole request
+  with `not_a_receiver` (exit 2), nothing written. `identify` with `create: true` is accepted only for the path the
+  side itself assigns to the pair's receiving store (Hermes: `$HERMES_HOME/holographic-bridge/<pair>.db`; holomem:
+  `<home>/bridge/<pair>/inbox.db`), and only while that store holds no fact or already has the role; otherwise
+  `bad_request`, nothing written (T-ID-08).
+- **An owner's answer needs the owner's message.** On Hermes, a batch shown in a turn cannot be resolved in the same
+  turn: `resolve` in the turn that showed the batch is refused (`not_owner`), so a model cannot show and approve
+  without the owner speaking in between (T-APR-11).
 - **A receiving store knows it is one.** `identify` with `create: true` creates the store if missing and writes the
   meta key `bridge_role:<pair>` = `receiver` with `INSERT OR IGNORE`, in the transaction that writes
   `bridge_store_id`; `export` from a store with that key answers `not_a_source` (exit 2) unless the request has
@@ -963,6 +974,7 @@ Every test asserts the absence of **all** fixture texts (as bytes, UTF-8 and the
 | T-ID-05 | F3 | the receiver file replaced by another store at the same path | `wrong_store`, pair frozen, nothing written |
 | T-ID-06 | F1 | first run: `identify` twice at once, then `begin_run` | one `base_id`; epoch 0 → 1, generation 0 → 1 |
 | T-ID-07 | F2 | `lookup` naming another store, or `null` after `identify` | `wrong_store`, exit 2 |
+| T-ID-08 | F2 | `apply add` into a store without the receiver role; `identify create:true` on a shared store or another path | `not_a_receiver` / `bad_request`, nothing written, the store's own recall unchanged |
 | T-REV-01 | F2 | category, keywords, a name changed in place | new fingerprint, same `version_id` |
 | T-REV-02 | F2 | same revision in two stores | fingerprints differ (keyed) |
 | T-REV-03 | F1 | `vectors.json` | every fingerprint, core fingerprint, digest and `op_id` reproduced byte for byte |
@@ -975,8 +987,10 @@ Every test asserts the absence of **all** fixture texts (as bytes, UTF-8 and the
 | T-APR-06 | F5 | `resolve` from cron, subagent, group chat, another user | `not_owner` |
 | T-APR-07 | F7 | `check` lists rules | rule keys shown, no fact text |
 | T-APR-08 | F2 | rule added after approval | `excluded`, no text in stdout |
+| T-APR-12 | F2 | `export` of an ended linked fact, never approved, with an `agreed_core_fingerprint` taken from `lookup` | no text in the answer; dates only |
 | T-APR-09 | F5 | source forgets a fact while its batch waits | queue holds no text; the item is dropped when shown |
 | T-APR-10 | F5 | night with only bridge candidates | the dream runs and asks |
+| T-APR-11 | F5 | Hermes: `show` and `resolve` of one batch in one turn | `not_owner`, nothing approved |
 | T-CHK-01 | F7 | `check` on a pair | stores unchanged byte for byte; no fact text in output |
 | T-CHK-02 | F7 | `setup` | no store written |
 | T-WIRE-01..03 | F2 | every file of `dirty/` | the code of 6.1 for it, nothing written, input not echoed |
