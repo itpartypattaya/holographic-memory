@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from .memory import CLIENTS
@@ -109,6 +110,9 @@ def main(argv: list[str] | None = None) -> int:
                      help="all | all_but N [N ...] | none | never entity [NAME] | never category")
     args = parser.parse_args(argv)
 
+    for name in ("stdout", "stderr"):  # pythonw (a scheduled run) has neither: what is written goes nowhere
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
     if args.command not in ("hook", "mcp", "bridge"):  # those write bytes; the rest print notes in any language
         for stream in (sys.stdout, sys.stderr):
             try:

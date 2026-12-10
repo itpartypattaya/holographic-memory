@@ -205,3 +205,14 @@ def test_a_person_with_a_pair_is_not_told(home):
 
     World(home)
     assert HINT not in _status()
+
+
+def test_a_run_with_no_console_at_all_does_what_a_run_in_a_console_does(home):
+    """`holomem bridge sync` on a schedule runs through pythonw: Python then has no stdout and no stderr (both None).
+    The run must do its work and end with the same code as in a console, not die on its first line of output."""
+    script = ("import sys\nsys.stdout = None\nsys.stderr = None\nfrom holomem.__main__ import main\n"
+              "raise SystemExit(main(['bridge', 'status', 'nopair']))\n")
+    quiet = subprocess.run([sys.executable, "-c", script], capture_output=True, stdin=subprocess.DEVNULL,
+                           env=os.environ.copy(), timeout=120)
+    console = cli("status", "nopair")
+    assert quiet.returncode == console[0], quiet.stderr.decode("utf-8", "replace")[-600:]
