@@ -421,3 +421,30 @@ def test_the_main_store_takes_edits_only_of_a_fact_promoted_there(w):
     status, got = answer(json.dumps(aimed).encode("utf-8"), Path(w.paths["main"]))
     assert (status, got) == (2, {"protocol": "bridge/1", "error": {"code": "not_a_receiver"}})
     assert w.text_of("main", own) == TEXT_K and len(w.receipts("main")) == receipts
+
+
+def test_a_promote_that_found_the_text_already_there_lets_no_edit_into_the_persons_fact(w):
+    """A promote_add answered `exists` moved nothing: the main store's fact is the person's own, and a source's edit
+    aimed at it is refused as a whole (8.8: only a promote_add receipt with result `added` counts)."""
+    from pathlib import Path
+
+    from holomem.bridge.endpoint import answer
+
+    with w.store("main") as s:
+        own = s.add_fact(TEXT_A)  # the person already holds this text
+    a, _b = ready(w)
+    w.sync()
+    assert [r["result"] for r in w.receipts("main") if r["kind"] == "promote_add"] == ["exists"]
+    w.edit("src", "change", a, TEXT_B, approve=True)
+    sent = len(w.requests)
+    w.sync()
+    (doc,) = [r for label, r in w.requests[sent:] if label == "inbox" and r["op"] == "apply"
+              and r["ops"][0]["kind"] == "change"]
+    aimed = json.loads(json.dumps(doc))
+    aimed["dst_base"] = _base(w, "main")
+    aimed["ops"][0]["target"] = own
+    aimed["ops"][0]["expect"]["fact_id"] = own
+    receipts = len(w.receipts("main"))
+    status, got = answer(json.dumps(aimed).encode("utf-8"), Path(w.paths["main"]))
+    assert (status, got) == (2, {"protocol": "bridge/1", "error": {"code": "not_a_receiver"}})
+    assert w.text_of("main", own) == TEXT_A and len(w.receipts("main")) == receipts

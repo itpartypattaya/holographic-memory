@@ -643,7 +643,8 @@ The two F1 implementations agreed on these readings where revision 2 was silent;
   otherwise write received facts into a shared store, which a group then reads). `apply` on a store without
   `bridge_role:<pair>` = `receiver` accepts only `begin_run`, `forget` (a forget carried back to a source) and, on
   holomem, in the store configured as the main store: `promote_add`, and `change`, `correct`, `end`, `resume`,
-  `revert` of a target that store holds a `promote_add` receipt of the pair for (a fact promoted there, so a source's
+  `revert` of a target that store holds a `promote_add` receipt of the pair for (a `promote_add` receipt with result
+  `added`; a fact promoted there, so a source's
   later edit still reaches it; the PC's main store has the inbox's readers, 3.3). Any other kind or target refuses
   the whole request with `not_a_receiver` (exit 2), nothing written. `identify` with `create: true` is accepted only for the path the
   side itself assigns to the pair's receiving store (Hermes: `$HERMES_HOME/holographic-bridge/<pair>.db`; holomem:

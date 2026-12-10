@@ -347,7 +347,8 @@ _EDITS = ("change", "correct", "end", "resume", "revert")
 def _meant_for(db: Path, pair: str, ops: list[dict]) -> bool:
     """What a store that is not the pair's receiver takes (8.8): `begin_run` and `forget` anywhere; in holomem's main
     store also `promote_add`, and the edits of a fact promoted there (it holds a `promote_add` receipt of the pair
-    naming that target), so a source's later edit still reaches the moved copy. Read-only."""
+    with result `added` naming that target: `exists` promoted nothing, the fact is the person's own), so a source's
+    later edit still reaches the moved copy. Read-only."""
     if all(o["kind"] in ("begin_run", "forget") for o in ops):
         return True
     if not _is_main(db):
@@ -361,7 +362,7 @@ def _meant_for(db: Path, pair: str, ops: list[dict]) -> bool:
     try:
         found = {int(r[0]) for r in con.execute(
             f"SELECT DISTINCT target_fact_id FROM bridge_receipts WHERE pair = ? AND kind = 'promote_add' AND "
-            f"target_fact_id IN ({', '.join('?' * len(targets))})", (pair, *sorted(targets)))}
+            f"result = 'added' AND target_fact_id IN ({', '.join('?' * len(targets))})", (pair, *sorted(targets)))}
     except sqlite3.DatabaseError:  # no receipts table: nothing was promoted here
         return False
     finally:
