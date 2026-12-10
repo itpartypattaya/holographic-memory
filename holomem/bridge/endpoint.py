@@ -45,7 +45,7 @@ MAX_BYTES = 8 * 1024 * 1024  # one document (6.1)
 HEADERS = {
     "identify": ({"protocol", "op", "pair"}, {"create"}),
     "lookup": ({"protocol", "op", "pair", "store", "items"}, {"generation"}),
-    "export": ({"protocol", "op", "pair", "generation", "store", "linked"}, {"candidates", "purpose"}),
+    "export": ({"protocol", "op", "pair", "store", "linked"}, {"generation", "candidates", "purpose"}),  # 8.1
     "apply": ({"protocol", "op", "pair", "generation", "epoch", "src_side", "dst_base", "ops"}, set()),
 }
 REVISION = {"content", "category", "tags", "keywords", "entities", "origin", "valid_from", "valid_to",
@@ -282,7 +282,7 @@ def _check(doc: dict) -> None:
                     _check_revision(item["compare"], kind="compare")
     elif op == "export":
         _need(doc["store"] is None or _text(doc["store"], _HEX32))
-        _need(_int(doc["generation"]) and isinstance(doc.get("candidates", False), bool))
+        _need(("generation" not in doc or _int(doc["generation"])) and isinstance(doc.get("candidates", False), bool))
         _need(doc.get("purpose", "promote") == "promote")  # absent (send) or promote (7.1)
         linked = doc["linked"]
         _need(isinstance(linked, list))

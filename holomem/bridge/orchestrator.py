@@ -33,7 +33,7 @@ from typing import Callable
 from .. import bridge_store as bs
 from ..engine.home import home
 from . import transport
-from .journal import Journal
+from .journal import CHOICES, Journal
 
 PROTOCOL = "bridge/1"
 PAIR_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -266,6 +266,17 @@ class Plan:
     questions: list[tuple] = field(default_factory=list)   # (key, kind, link_id, a, b, code)
     links: list[tuple] = field(default_factory=list)       # (link_id, fields)
     waiting: Counter = field(default_factory=Counter)      # facts held back, by status
+    acted: list[str] = field(default_factory=list)         # keys of the owner's answers this plan acts on
+
+    def answer(self, journal: Journal, key: str, kind: str, lid, a, b, code, choices: tuple) -> str | None:
+        """The owner's answer to the question *key* when it is one of *choices* (it is acted on now), else the
+        question stands (asked once)."""
+        found = journal.answered(key)
+        if found in choices:
+            self.acted.append(key)
+            return found
+        self.questions.append((key, kind, lid, a, b, code))
+        return None
 
 
 class Orchestrator:
@@ -376,7 +387,8 @@ class Orchestrator:
                     plan.ops.append(Op(2, "add", receiver, src_side, f"{address}@{entry['version_id']}",
                                        entry["fingerprint"], revision=entry["revision"],
                                        detail={"a_store": label, "a_fact": fact_id, "a": _a_state(entry, group)}))
-        busy = {op.link for op in plan.ops} | {q[2] for q in plan.questions}
+        busy = {op.link for op in plan.ops} | {q[2] for q in plan.questions} | {
+            lid for lid, fields in plan.links if "moved" in fields}
         for ln in journal.links():
             if ln["state"] == "active" and ln["link_id"] not in busy and ln["b_store"] not in seen.unreadable:
                 self._plan_promote(journal, ln, seen, stores, bases, plan)
@@ -390,8 +402,15 @@ class Orchestrator:
         if main is None or ln["b_store"] not in seen.promote:
             return
         if ln["promote"]:
+            key = f"promote|{ln['link_id']}|{ln['promote_expect']['fingerprint']}"
+            if journal.answered(key) == "drop":  # the owner gave the move up: the main copy goes, the inbox one stays
+                (undo,) = forget_ops(ln, copies_of(ln, stores), "b", ["m"])
+                undo.detail = {"toward": "m", "undo_promote": True}
+                plan.ops.append(undo)
+                plan.acted.append(key)
+                return
             op = promote_step(ln, bases)
-            if op is not None and not journal.asked(f"promote|{ln['link_id']}|{ln['promote_expect']['fingerprint']}"):
+            if op is not None and not journal.asked(key):
                 plan.ops.append(op)
             return
         entry = seen.promote[ln["b_store"]].get(ln["b_fact"])
@@ -412,43 +431,43 @@ class Orchestrator:
         a_side, b_side = stores[a_label]["side"], stores[b_label]["side"]
         if entry["status"] == "unsettled" or recv["status"] == "unsettled":
             return  # 8.8: nothing planned for that fact in this run
-        if ln["promote"] and self._forget_all(ln, entry, recv, seen, stores, plan):
+        if ln["promote"] and self._forget_all(journal, ln, entry, recv, seen, stores, plan):
             return
         a_gone, b_gone = entry["status"] == "forgotten", recv["status"] == "forgotten"
         # forgets first, both directions (12.1)
         if a_gone and b_gone:
             plan.links.append((lid, {"state": "forgotten"}))
             return
+        if b_gone and recv.get("moved"):  # 13: a promote's cleanup, as the inbox's receipt says — never a forget
+            plan.answer(journal, f"moved_unknown|{lid}", "moved_unknown", lid, ln["a"], ln["b"], None, ())
+            return
         if a_gone or b_gone:
             here, digests, carried = ("a", entry.get("digests", []), ln["a_digests"]) if a_gone else \
                 ("b", recv.get("digests", []), ln["b_digests"])
+            asked = None
             if ln["kind"] != "own":
-                plan.questions.append((f"forget_foreign|{lid}", "forget_foreign", lid, ln["a"], ln["b"], here))
+                asked = (f"forget_foreign|{lid}", "forget_foreign")
             elif ln["state"] == "merge_question":
-                plan.questions.append((f"forget_merged|{lid}", "forget_merged", lid, ln["a"], ln["b"], here))
+                asked = (f"forget_merged|{lid}", "forget_merged")
             elif not set(digests) & set(carried):
-                plan.questions.append((f"forget_unconfirmed|{lid}|{here}", "forget_unconfirmed", lid, ln["a"],
-                                       ln["b"], here))
-            elif a_gone:  # row 16: into the receiver
-                identity = {"version_id": ln["agreed_b_version"], "digest": ln["agreed_b_digest"]}
-                plan.ops.append(Op(0, "forget", b_label, a_side, f"{ln['a']}@{ln['agreed_a_version']}",
-                                   ln["agreed_a_fp"], target=ln["b_fact"], link=lid,
-                                   fields={"identity": identity, "expect_group": ln["agreed_b_group"] or []},
-                                   detail={"toward": "b"}))
-            else:  # row 17: carried back to the source, from the side it was made on
-                identity = {"version_id": ln["agreed_a_version"], "digest": ln["agreed_a_digest"]}
-                plan.ops.append(Op(0, "forget", a_label, b_side, f"{ln['b']}@{ln['agreed_b_version']}",
-                                   ln["agreed_b_fp"], target=ln["a_fact"], link=lid,
-                                   fields={"identity": identity, "expect_group": ln["agreed_a_group"] or []},
-                                   detail={"toward": "a"}))
+                asked = (f"forget_unconfirmed|{lid}|{here}", "forget_unconfirmed")
+            if asked and not plan.answer(journal, *asked, lid, ln["a"], ln["b"], here, ("forget-there",)):
+                return
+            plan.ops.append(_forget_b(ln, b_label, a_side) if a_gone else _forget_a(ln, a_label, b_side))
             return
         if entry["status"] == "merged_into":  # row 14
-            plan.questions.append((f"source_merged|{lid}", "source_merged", lid, ln["a"], entry.get("into"), None))
-            plan.links.append((lid, {"state": "merge_question", "reason": "source_merged"}))
+            if plan.answer(journal, f"source_merged|{lid}", "source_merged", lid, ln["a"], entry.get("into"), None,
+                           ("forget-copy",)):
+                plan.ops.append(_forget_b(ln, b_label, a_side))
+            else:
+                plan.links.append((lid, {"state": "merge_question", "reason": "source_merged"}))
             return
         if recv["status"] == "merged":  # row 15: forget the merged fact too?
-            plan.questions.append((f"receiver_merged|{lid}", "receiver_merged", lid, ln["b"], recv.get("into"), None))
-            plan.links.append((lid, {"state": "merge_question", "reason": "receiver_merged"}))
+            if plan.answer(journal, f"receiver_merged|{lid}", "receiver_merged", lid, ln["b"], recv.get("into"), None,
+                           ("forget-copy",)):
+                plan.ops.append(_forget_a(ln, a_label, b_side))
+            else:
+                plan.links.append((lid, {"state": "merge_question", "reason": "receiver_merged"}))
             return
         if entry["status"] == "unknown" or recv["status"] == "unknown":  # row 20
             plan.links.append((lid, {"state": "frozen", "reason": "unknown"}))
@@ -470,16 +489,30 @@ class Orchestrator:
         if "revision" not in entry and "valid_to_exact" not in entry:  # not sendable, not an end: nothing to carry
             return
         if ln["kind"] != "own":  # row 13: a foreign link carries nothing before the owner answers
-            plan.questions.append((f"foreign_change|{lid}|{entry['fingerprint']}", "foreign_change", lid, ln["a"],
-                                   ln["b"], None))
+            choice = plan.answer(journal, f"foreign_change|{lid}|{entry['fingerprint']}", "foreign_change", lid,
+                                 ln["a"], ln["b"], None, ("send", "keep"))
+            if choice == "keep":
+                plan.links.append((lid, {"adopt": (_a_state(entry, ln["agreed_a_group"]), recv)}))
+            elif choice == "send":
+                op = self._change(ln, entry, a_side, b_label)
+                if op is not None:
+                    plan.ops.append(op)
             return
         if b_moved:  # rows 9, 10
             found = seen.compares.get(b_label, {}).get(ln["b_fact"])
             if found in ("same", "same_core"):
                 plan.links.append((lid, {"adopt": (_a_state(entry, ln["agreed_a_group"]), recv)}))
-            else:
-                plan.questions.append((f"two_edits|{lid}|{entry['fingerprint']}|{recv.get('fingerprint')}",
-                                       "two_edits", lid, ln["a"], ln["b"], found))
+                return
+            choice = plan.answer(journal, f"two_edits|{lid}|{entry['fingerprint']}|{recv.get('fingerprint')}",
+                                 "two_edits", lid, ln["a"], ln["b"], found, ("keep-mine", "take-source"))
+            if choice == "keep-mine":  # the receiver's edit stays; the source's revision counts as agreed
+                plan.links.append((lid, {"adopt": (_a_state(entry, ln["agreed_a_group"]), recv)}))
+            elif choice == "take-source":  # written over the receiver's edit, expecting it as it is now
+                op = self._change(ln, entry, a_side, b_label)
+                if op is not None:
+                    op.expect = {"fact_id": ln["b_fact"], **{k: recv.get(k) for k in ("version_id", "fingerprint",
+                                                                                        "status")}}
+                    plan.ops.append(op)
             return
         if journal.asked(f"refused|{lid}|{entry['fingerprint']}"):
             return  # this revision was refused there before: the owner's question stands
@@ -487,7 +520,8 @@ class Orchestrator:
         if op is not None:
             plan.ops.append(op)
 
-    def _forget_all(self, ln: dict, entry: dict, recv: dict, seen: Seen, stores: dict, plan: Plan) -> bool:
+    def _forget_all(self, journal: Journal, ln: dict, entry: dict, recv: dict, seen: Seen, stores: dict,
+                    plan: Plan) -> bool:
         """13: until step 3 is confirmed, a forget made in any of the three stores — the source, the inbox, the
         main store — forgets the other two copies (T-PRM-04), under the conditions of 12.1. False: none is gone."""
         lid = ln["link_id"]
@@ -497,17 +531,22 @@ class Orchestrator:
         gone = {w for w in copies if found[w]["status"] == "forgotten"}
         if not gone:
             return False
+        if "b" in gone and recv.get("moved"):  # step 3 happened (the inbox's receipt says so): the move is done
+            plan.links.append((lid, {"moved": True}))
+            return True
         if gone == set(copies):
             plan.links.append((lid, {"state": "forgotten", "reason": None, "promote": None}))
             return True
-        if ln["kind"] != "own":
-            plan.questions.append((f"forget_foreign|{lid}", "forget_foreign", lid, ln["a"], ln["b"], ",".join(sorted(gone))))
+        where = ",".join(sorted(gone))
+        if ln["kind"] != "own" and not plan.answer(journal, f"forget_foreign|{lid}", "forget_foreign", lid,
+                                                   ln["a"], ln["b"], where, ("forget-there",)):
             return True
         confirmed = [w for w in sorted(gone) if set(found[w].get("digests", [])) & set(copies[w]["digests"])]
         if not confirmed:
-            plan.questions.append((f"forget_unconfirmed|{lid}|{','.join(sorted(gone))}", "forget_unconfirmed", lid,
-                                   ln["a"], ln["b"], ",".join(sorted(gone))))
-            return True
+            if not plan.answer(journal, f"forget_unconfirmed|{lid}|{where}", "forget_unconfirmed", lid,
+                               ln["a"], ln["b"], where, ("forget-there",)):
+                return True
+            confirmed = sorted(gone)
         plan.ops += forget_ops(ln, copies, confirmed[0], [w for w in copies if w not in gone])
         return True
 
@@ -649,8 +688,28 @@ class Orchestrator:
             questions = journal.questions()
             out.append(f"questions: {len(questions)}")
             for q in questions:
-                out.append(f"  {q['kind']} {q['a'] or '-'} {q['b'] or '-'}" + (f" {q['code']}" if q["code"] else ""))
+                choices = CHOICES.get(q["kind"])
+                out.append(f"  #{q['question_id']} {q['kind']} {q['a'] or '-'} {q['b'] or '-'}"
+                           + (f" {q['code']}" if q["code"] else "")
+                           + (f"; answered {q['answer']}, acted on by the next sync" if q["state"] == "answered"
+                              else f"; answer: {' | '.join(choices)}" if choices else "; answer: holomem bridge rebind"))
         return "\n".join(out) + "\n"
+
+    # -- the owner's answer to a question of the journal -------------------------------------------------------
+
+    def answer(self, question_id: int, choice: str) -> str:
+        """`holomem bridge answer <pair> <question-id> <choice>`: recorded; the next sync acts on it. A code on a
+        refusal: `no_question`, `bad_choice`, `busy`."""
+        try:
+            with run_lock(self.path), Journal(self.path) as journal:
+                found = journal.answer(question_id, choice)
+        except Busy:
+            return "busy"
+        except KeyError:
+            return "no_question"
+        except ValueError:
+            return "bad_choice"
+        return f"#{question_id} {found['kind']}: {choice}; the next sync acts on it"
 
     # -- rebind (10.4) --------------------------------------------------------------------------------------------
 
@@ -666,57 +725,81 @@ class Orchestrator:
     def _rebind(self, journal: Journal, report: Report) -> None:
         """Generation + 1 with a new pair key; each store's first begin_run of it carries `last_op` null and the
         store's current epoch; the links are verified again by version and digest, the others become `unlinked`
-        (their facts are candidates again). No forget is carried by the re-bind itself."""
+        (their facts are candidates again). No forget is carried by the re-bind itself. Before the new generation,
+        every intent a lost answer left `sent` is looked up by its own op_id and settled from its receipt (9.5): a
+        step of a promote that happened is never taken for a forget. One journal transaction: killed half-way, the
+        journal is as before and the re-bind is made again."""
         pair = journal.pair()
         stores = {s["label"]: s for s in journal.stores()}
         generation, key = pair["generation"] + 1, secrets.token_hex(32)
-        heads = {}
+        heads, missing = {}, []
         for label, store in stores.items():
-            got = self._ask(store, {"op": "identify", **({"create": True} if store["role"] == "receiver" else {})})
-            if isinstance(got, transport.TransportFailed) or got.error:
-                report.code = got.code if isinstance(got, transport.TransportFailed) else got.error
-                report.lines.append(f"store {label}: {report.code}")
+            got = self._ask(store, {"op": "identify"})
+            code = got.code if isinstance(got, transport.TransportFailed) else got.error
+            if code == "no_store" and store["role"] == "receiver":
+                missing.append(label)  # made below, after the same_store check (8.8)
+                continue
+            if code:
+                report.code = code
+                report.lines.append(f"store {label}: {code}")
                 return
             heads[label] = got.document
         found = [h["base_id"] for h in heads.values()]
         if len(set(found)) != len(found):
             report.code = "same_store"
             return
-        run = journal.start_run(generation)
         for label, store in stores.items():
-            head = heads[label]
-            base, epoch = head["base_id"], head["epoch"]
-            oid = bs.run_op_id(bytes.fromhex(key), generation, base, epoch + 1)
-            journal.put_intent(oid, run=run, kind="begin_run", store=label, src=None, dst=base, link_id=None,
-                               expect={"expect_epoch": epoch}, detail={}, state="sent")
-            got = self._ask(store, {"op": "apply", "generation": generation, "epoch": epoch + 1,
-                                    "src_side": "holomem", "dst_base": base,
-                                    "ops": [{"op_id": oid, "kind": "begin_run", "expect_epoch": epoch, "last_op": None}]})
-            result = _first_result(got)
-            if result not in ("epoch", "repeat"):
-                report.code = result
-                report.lines.append(f"store {label}: {result}")
-                journal.finish_run(run, result, {})
+            if store["role"] == "receiver":  # its role, made or confirmed (8.8)
+                got = self._ask(store, {"op": "identify", "create": True})
+                code = got.code if isinstance(got, transport.TransportFailed) else got.error
+                if code:
+                    report.code = code
+                    report.lines.append(f"store {label}: {code}")
+                    return
+                heads[label] = got.document
+        with journal.tx():
+            run = journal.start_run(generation)
+            old = _Run(self, journal, stores, pair, run, report)
+            old.bases = {label: heads[label]["base_id"] for label in stores}
+            old.recover()  # 9.5: what the lost answers did, from the stores' receipts
+            if report.code != "ok":
+                journal.finish_run(run, report.code, {})
                 return
-            journal.set_intent(oid, "confirmed", "epoch")
-            journal.set_store(label, base_id=base, epoch=epoch + 1, last_op=oid)
-        journal.set_pair(generation=generation, pair_key=key, frozen=0, frozen_reason=None, frozen_store=None)
-        for intent in journal.intents("sent"):
-            journal.set_intent(intent["op_id"], "void", "rebind")
-        journal.close_questions("rebind")
-        bases = {label: heads[label]["base_id"] for label in stores}
-        kept = dropped = 0
-        for ln in journal.links():
-            if ln["state"] not in LIVE:
-                continue
-            if self._verified(ln, stores, bases, generation):
-                kept += 1
-                journal.set_link(ln["link_id"], a=f"{bases[ln['a_store']]}:{ln['a_fact']}",
-                                 b=f"{bases[ln['b_store']]}:{ln['b_fact']}")
-            else:
-                dropped += 1
-                journal.set_link(ln["link_id"], state="unlinked", reason="rebind")
-        journal.finish_run(run, "rebind", {"kept": kept, "unlinked": dropped})
+            for label, store in stores.items():
+                head = heads[label]
+                base, epoch = head["base_id"], head["epoch"]
+                oid = bs.run_op_id(bytes.fromhex(key), generation, base, epoch + 1)
+                journal.put_intent(oid, run=run, kind="begin_run", store=label, src=None, dst=base, link_id=None,
+                                   expect={"expect_epoch": epoch}, detail={}, state="sent")
+                got = self._ask(store, {"op": "apply", "generation": generation, "epoch": epoch + 1,
+                                        "src_side": "holomem", "dst_base": base, "ops": [
+                                            {"op_id": oid, "kind": "begin_run", "expect_epoch": epoch,
+                                             "last_op": None}]})
+                result = _first_result(got)
+                if result not in ("epoch", "repeat"):
+                    report.code = result
+                    report.lines.append(f"store {label}: {result}")
+                    journal.finish_run(run, result, {})
+                    return
+                journal.set_intent(oid, "confirmed", "epoch")
+                journal.set_store(label, base_id=base, epoch=epoch + 1, last_op=oid)
+            journal.set_pair(generation=generation, pair_key=key, frozen=0, frozen_reason=None, frozen_store=None)
+            for intent in journal.intents("sent"):  # left only by a store that had none of them: never happened
+                journal.set_intent(intent["op_id"], "void", "rebind")
+            journal.close_questions("rebind")
+            bases = {label: heads[label]["base_id"] for label in stores}
+            kept = dropped = 0
+            for ln in journal.links():
+                if ln["state"] not in LIVE:
+                    continue
+                if self._verified(ln, stores, bases, generation):
+                    kept += 1
+                    journal.set_link(ln["link_id"], a=f"{bases[ln['a_store']]}:{ln['a_fact']}",
+                                     b=f"{bases[ln['b_store']]}:{ln['b_fact']}")
+                else:
+                    dropped += 1
+                    journal.set_link(ln["link_id"], state="unlinked", reason="rebind")
+            journal.finish_run(run, "rebind", {"kept": kept, "unlinked": dropped})
         report.code = "ok"
         report.lines.append(f"generation {generation}: links kept {kept}, unlinked {dropped}")
 
@@ -741,12 +824,16 @@ class Orchestrator:
             return False
         now, *receipt = got["items"]
         agreed = (ln["agreed_b_version"], ln["agreed_b_digest"])
-        if receipt and receipt[0]["receipt"] and "target" in receipt[0]["receipt"]:
-            snap = receipt[0]["receipt"]["target"]
-            if (snap.get("version_id"), snap.get("digest")) == agreed:
-                return True
         state = now["state"]
-        return (state.get("version_id"), state.get("digest")) == agreed
+        if (state.get("version_id"), state.get("digest")) == agreed:  # still at the agreed version
+            return True
+        if state["status"] == "forgotten":  # gone since: the same fact when its tombstone names the agreed text
+            return ln["agreed_b_digest"] in state.get("digests", [])
+        if state["status"] not in ("current", "ended"):  # merged, unknown, unsettled: not this fact any more
+            return False
+        # moved on locally: the agreed version is in its history when this store holds the receipt that made it
+        return bool(receipt and receipt[0]["receipt"] and "target" in receipt[0]["receipt"] and (
+            receipt[0]["receipt"]["target"].get("version_id"), receipt[0]["receipt"]["target"].get("digest")) == agreed)
 
 
 def copies_of(ln: dict, stores: dict) -> dict:
@@ -765,6 +852,22 @@ def copies_of(ln: dict, stores: dict) -> dict:
               "fp": peer.get("fingerprint"), "digest": peer.get("digest"), "group": peer.get("group") or [],
               "digests": [peer["digest"]] if peer.get("digest") else [], "side": "holomem"},
     }
+
+
+def _forget_b(ln: dict, b_label: str, a_side: str) -> Op:
+    """Row 16: a forget made at the source, into the receiver (12.2: the identity is what the link agreed there)."""
+    identity = {"version_id": ln["agreed_b_version"], "digest": ln["agreed_b_digest"]}
+    return Op(0, "forget", b_label, a_side, f"{ln['a']}@{ln['agreed_a_version']}", ln["agreed_a_fp"],
+              target=ln["b_fact"], link=ln["link_id"],
+              fields={"identity": identity, "expect_group": ln["agreed_b_group"] or []}, detail={"toward": "b"})
+
+
+def _forget_a(ln: dict, a_label: str, b_side: str) -> Op:
+    """Row 17: a forget made at the receiver, carried back to the source from the side it was made on."""
+    identity = {"version_id": ln["agreed_a_version"], "digest": ln["agreed_a_digest"]}
+    return Op(0, "forget", a_label, b_side, f"{ln['b']}@{ln['agreed_b_version']}", ln["agreed_b_fp"],
+              target=ln["a_fact"], link=ln["link_id"],
+              fields={"identity": identity, "expect_group": ln["agreed_a_group"] or []}, detail={"toward": "a"})
 
 
 def forget_ops(ln: dict, copies: dict, origin: str, towards: list[str]) -> list[Op]:
@@ -838,25 +941,46 @@ class _Run:
         self.recover()
         if self.report.code != "ok":
             return
+        self.answers()
         seen = self.orch._observe(self.journal, self.stores, self.bases, self.generation)
         for label, code in seen.unreadable.items():
             return self.stop(code, label)
         plan = self.orch._plan(self.journal, self.stores, self.bases, seen, self.pair["directions"])
-        for key, kind, lid, a, b, code in plan.questions:
-            if self.journal.ask(key, kind, link_id=lid, a=a, b=b, code=code, run=self.run):
-                self.report.questions.append(f"{kind} {a} {b}" + (f" {code}" if code else ""))
-        for lid, fields in plan.links:
-            if "adopt" in fields:  # row 10: both changed alike; each side keeps its own dates
-                a_state, b_state = fields["adopt"]
-                self.adopt(self.journal.link(lid), a_state, b_state, None)
-            else:
-                self.journal.set_link(lid, **fields, updated_run=self.run)
+        with self.journal.tx():
+            for key, kind, lid, a, b, code in plan.questions:
+                if self.journal.ask(key, kind, link_id=lid, a=a, b=b, code=code, run=self.run):
+                    self.report.questions.append(f"{kind} {a} {b}" + (f" {code}" if code else ""))
+            for key in plan.acted:
+                self.journal.acted(key, dropped=self.journal.answered(key) == "drop")
+            for lid, fields in plan.links:
+                if "adopt" in fields:  # row 10: both changed alike; each side keeps its own dates
+                    a_state, b_state = fields["adopt"]
+                    self.adopt(self.journal.link(lid), a_state, b_state, None)
+                elif "moved" in fields:  # 13: the inbox's receipt says step 3 happened
+                    self.moved(self.journal.link(lid), None)
+                else:
+                    self.journal.set_link(lid, **fields, updated_run=self.run)
         for status, n in sorted(plan.waiting.items()):
             self.report.lines.append(f"held back: {status} {n}")
         for op in plan.ops:
             if not self.send(op):
                 return
         self.cleanup()
+
+    def answers(self) -> None:
+        """The owner's answers that need no plan (`holomem bridge answer`): retry (asked again by this run's plan),
+        drop (never again), unlink. The others are acted on where the plan meets their question."""
+        with self.journal.tx():
+            for q in self.journal.answers():
+                ln = self.journal.link(q["link_id"]) if q["link_id"] is not None else None
+                if q["answer"] == "unlink":
+                    if ln is not None:
+                        self.journal.set_link(ln["link_id"], state="unlinked", reason="owner", updated_run=self.run)
+                    self.journal.acted(q["key"])
+                elif q["answer"] == "retry":
+                    self.journal.acted(q["key"])
+                elif q["answer"] == "drop" and not (q["kind"] == "promote_refused" and ln and ln["promote"]):
+                    self.journal.acted(q["key"], dropped=True)
 
     # -- step 2: identify ------------------------------------------------------------------------------------------
 
@@ -870,10 +994,11 @@ class _Run:
                 if got == "wrong_store":
                     self.freeze("wrong_store", label)
                     return False
-            else:
-                creating = store["role"] == "receiver" and not Path(store["path"]).exists()
-                got = self.orch._ask(store, {"op": "identify", **({"create": True} if creating else {})})
+            else:  # never `create` before the same_store check below (8.8), wherever the store is
+                got = self.orch._ask(store, {"op": "identify"})
                 got = got.code if isinstance(got, transport.TransportFailed) else (got.error or got.document)
+                if got == "no_store" and store["role"] == "receiver":
+                    continue  # made below, once the others are known to be distinct
             if isinstance(got, str):
                 self.stop(got, label)
                 return False
@@ -882,13 +1007,15 @@ class _Run:
         if len(set(ids)) != len(ids):  # two ends, or two sources, are one file (T-ID-02): nothing bound, no write
             self.stop("same_store")
             return False
-        for label, head in found.items():
-            store = self.stores[label]
+        for label, store in self.stores.items():
             if store["role"] == "receiver" and not store["base_id"]:
                 got = self.orch._ask(store, {"op": "identify", "create": True})  # the role, now that it is known
                 if isinstance(got, transport.TransportFailed) or got.error:
                     self.stop(got.code if isinstance(got, transport.TransportFailed) else got.error, label)
                     return False
+                found[label] = got.document
+        for label, head in found.items():
+            store = self.stores[label]
             if not store["base_id"]:
                 self.journal.set_store(label, base_id=head["base_id"])
                 store["base_id"] = head["base_id"]
@@ -911,6 +1038,7 @@ class _Run:
             if result == "repeat":  # the answer of an earlier begin_run was lost: it set expect + 1 (8.8)
                 result = got.document["results"][0]["then"]["result"]
             if result == "epoch":
+                # killed between these two, the next run's begin_run is a repeat of this one (8.5): no tx needed
                 self.journal.set_intent(oid, "confirmed", "epoch")
                 self.journal.set_store(label, epoch=expect + 1, last_op=oid)
                 store["epoch"], store["last_op"] = expect + 1, oid
@@ -1015,9 +1143,9 @@ class _Run:
         if result == "bad_request":  # a value the store refused: no receipt, planned again next run (8.8)
             self.journal.set_intent(oid, "refused", result)
             return True
-        self.journal.set_store(op.dst, last_op=oid)  # its receipt is there now
-        stored = {**intent, "detail": detail}
-        self.settle(stored, result, target, answer, live=True)
+        with self.journal.tx():  # its receipt is there now: last_op, the intent and the link together (9.4)
+            self.journal.set_store(op.dst, last_op=oid)
+            self.settle({**intent, "detail": detail}, result, target, answer, live=True)
         if op.kind.startswith("promote_") or (op.kind == "forget" and "all" in op.detail):
             return self.after_promote(op, result)
         if op.kind == "add" and result == "exists" and target is not None:  # row 1: name it as the copy
@@ -1028,7 +1156,12 @@ class _Run:
         return True
 
     def settle(self, intent: dict, result: str, target: dict | None, answer: dict, *, live: bool) -> None:
-        """An operation's outcome into the journal: from its answer, or from its receipt after a lost answer."""
+        """An operation's outcome into the journal, in one journal transaction: from its answer, or from its receipt
+        after a lost answer. Killed half-way, the intent is still `sent` and the next run looks it up (9.5)."""
+        with self.journal.tx():
+            self._settle(intent, result, target, answer, live=live)
+
+    def _settle(self, intent: dict, result: str, target: dict | None, answer: dict, *, live: bool) -> None:
         oid, kind, detail = intent["op_id"], intent["kind"], intent["detail"]
         self.journal.set_intent(oid, "confirmed" if result in DONE else "refused", result)
         if "cleanup" in detail:  # a retried file rewrite: its row stays pending until a rewrite is reported done
@@ -1052,6 +1185,12 @@ class _Run:
         ln = self.journal.link(intent["link_id"])
         if kind.startswith("promote_"):
             return self.settle_promote(ln, intent, result, target, live=live)
+        if kind == "forget" and detail.get("undo_promote"):  # the owner gave a move up: the main copy is gone
+            if result in ("forgotten", "already"):
+                self.journal.set_link(ln["link_id"], peer=None, peer_store=None, peer_fact=None, peer_state=None,
+                                      promote=None, promote_expect=None, promote_ops=None, updated_run=self.run)
+                self.note_cleanup(intent, answer.get("scrub") or ("unknown" if live else "pending"), live)
+            return
         if kind == "forget" and "all" in detail and result in ("forgotten", "already"):
             done = self.forgot.setdefault(ln["link_id"], set())
             done.add(detail["toward"])
@@ -1093,14 +1232,7 @@ class _Run:
         elif kind == "promote_bind" and result == "bound":
             self.journal.set_link(lid, promote="bound", promote_ops={**ops, "bind": oid}, updated_run=self.run)
         elif kind == "promote_clear" and result in ("moved", "already"):
-            peer = ln["peer_state"]
-            self.journal.set_link(
-                lid, b=ln["peer"], b_store=ln["peer_store"], b_fact=ln["peer_fact"], agreed_b_version=peer["version_id"],
-                agreed_b_fp=peer["fingerprint"], agreed_b_status=peer["status"], agreed_b_digest=peer["digest"],
-                agreed_b_group=peer.get("group", []), b_digests=sorted(set(ln["b_digests"]) | {peer["digest"]}),
-                history=[[ln["agreed_a_version"], ln["agreed_a_fp"], peer["version_id"], peer["fingerprint"]]],
-                last_op_b=ops.get("add"), peer=None, peer_store=None, peer_fact=None, peer_state=None, promote=None,
-                promote_expect=None, promote_ops=None, updated_run=self.run)
+            self.moved(ln, oid)
         elif result == "user_forgotten":  # the owner forgot the inbox copy: that forget goes on (T-PRM-03)
             pass  # planned at once by after_promote, or by the next run's forgets (the inbox copy is gone)
         else:  # exists / forgotten_here / ... at step 1, changed_since or not_approved at steps 2-3
@@ -1108,6 +1240,19 @@ class _Run:
             if self.journal.ask(f"promote|{lid}|{expect.get('fingerprint')}", "promote_refused", link_id=lid, a=ln["b"],
                                 b=ln["peer"], code=result, run=self.run):
                 self.report.questions.append(f"promote_refused {ln['b']} {result}")
+
+    def moved(self, ln: dict, oid: str | None) -> None:
+        """Step 3 done (13): the link names the main copy, its agreed state is step 1's receipt; `origin_b` keeps the
+        inbox address. From the answer of step 3, or from the inbox's own receipt when a run never saw it."""
+        peer, ops = ln["peer_state"], ln["promote_ops"] or {}
+        self.journal.set_link(
+            ln["link_id"], b=ln["peer"], b_store=ln["peer_store"], b_fact=ln["peer_fact"],
+            agreed_b_version=peer["version_id"], agreed_b_fp=peer["fingerprint"], agreed_b_status=peer["status"],
+            agreed_b_digest=peer["digest"], agreed_b_group=peer.get("group", []),
+            b_digests=sorted(set(ln["b_digests"]) | {peer["digest"]}),
+            history=[[ln["agreed_a_version"], ln["agreed_a_fp"], peer["version_id"], peer["fingerprint"]]],
+            last_op_b=ops.get("add"), peer=None, peer_store=None, peer_fact=None, peer_state=None, promote=None,
+            promote_expect=None, promote_ops=None, state="active", reason=None, updated_run=self.run)
 
     def after_promote(self, op: Op, result: str) -> bool:
         """The next step at once (13), or, after `user_forgotten`, the forgets of the other two copies."""
@@ -1181,11 +1326,19 @@ class _Run:
             if isinstance(got, transport.TransportFailed) or got.error:
                 continue  # stays sent and pending: looked up and retried next run
             answer = got.document["results"][0]
-            self.journal.set_intent(oid, "confirmed" if answer["result"] in DONE else "refused", answer["result"])
-            self.journal.set_store(label, last_op=oid)
-            scrub = answer.get("scrub", "pending")
-            if answer["result"] in ("already", "forgotten") and scrub == "done":
-                self.journal.set_cleanup(row["cleanup_id"], "done")
+            result = answer["result"]
+            if result in FREEZES or result == "bad_request":  # refused before any receipt (8.4): no last_op
+                self.journal.set_intent(oid, "refused", result)
+                if result in FREEZES:
+                    self.freeze(result, label)
+                    return
+                continue
+            with self.journal.tx():
+                self.journal.set_intent(oid, "confirmed" if result in DONE else "refused", result)
+                self.journal.set_store(label, last_op=oid)
+                scrub = answer.get("scrub", "pending")
+                if result in ("already", "forgotten") and scrub == "done":
+                    self.journal.set_cleanup(row["cleanup_id"], "done")
             self.report_cleanup(row["address"], scrub)
 
 
@@ -1212,6 +1365,10 @@ def main(args) -> int:
         if args.bridge_command == "status":
             out.write(orch.status().encode("utf-8"))
             return 0
+        if args.bridge_command == "answer":
+            said = orch.answer(args.question, args.choice)
+            out.write(f"pair {args.pair}: {said}\n".encode("utf-8"))
+            return 0 if said.startswith("#") else 2
         report = orch.rebind() if args.bridge_command == "rebind" else (
             orch.dry_run() if args.dry_run else orch.sync())
     except PairError as error:

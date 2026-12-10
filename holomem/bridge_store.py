@@ -234,8 +234,8 @@ def _header(store, pair: str) -> dict:
 
 
 class SourceOfThePair(ValueError):
-    """`identify` with `create: true` on a store that is already a source of the pair (it holds approvals of the
-    pair): a source never becomes a receiver (8.8). Nothing was written."""
+    """`identify` with `create: true` on a store that is already a source of the pair (it holds `send` approvals of
+    the pair): a source never becomes a receiver (8.8). Nothing was written."""
 
 
 def identify(store, pair: str, *, create: bool = False) -> dict:
@@ -249,7 +249,8 @@ def identify(store, pair: str, *, create: bool = False) -> dict:
         with store._tx():
             for statement in _DDL:
                 store._write(statement)
-            if create and store._one("SELECT 1 FROM bridge_approvals WHERE pair = ? LIMIT 1", (pair,)):
+            if create and store._one("SELECT 1 FROM bridge_approvals WHERE pair = ? AND decision = 'send' LIMIT 1",
+                                     (pair,)):  # a source; `move` / `exclude` are the inbox's own (5.2, 8.8)
                 raise SourceOfThePair(pair)
             store._write("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (STORE_ID_KEY, secrets.token_hex(16)))
             if create:
@@ -335,6 +336,8 @@ def state(store, fact_id: int, *, digests: bool = False) -> dict:
         found = {"fact_id": fact_id, "status": "forgotten"}
         if digests:
             found["digests"] = json.loads(gone[0][0] or "[]")
+        if _moved(store, fact_id):  # a promote's cleanup, not the owner's forget (13): the store's receipt says so
+            found["moved"] = True
         return found
     if head["status"] == "merged":
         into = store.merge_target(fact_id)
@@ -346,6 +349,14 @@ def state(store, fact_id: int, *, digests: bool = False) -> dict:
     return {"fact_id": fact_id, "version_id": int(head["version_id"]),
             "fingerprint": fingerprint(_key(store), rev, keys), "status": head["status"],
             "digest": _digest(store, head["content"]), "group": sorted(store._merge_group(fact_id))}
+
+
+def _moved(store, fact_id: int) -> bool:
+    """The fact left this store by step 3 of a promote: its `promote_clear` receipt carries the flag `moved`, set
+    only by the transaction that deleted it (13, T-PRM-02)."""
+    return _receipts_ready(store) and bool(store.read(
+        "SELECT 1 FROM bridge_receipts WHERE kind = 'promote_clear' AND target_fact_id = ? AND "
+        "instr(',' || flags || ',', ',moved,') > 0 LIMIT 1", (fact_id,)))
 
 
 def compare(store, fact_id: int, rev: dict) -> str:

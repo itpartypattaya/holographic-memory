@@ -10,6 +10,7 @@
     holomem status
     holomem bridge endpoint --db PATH                                   (fact bridge: one request on stdin, bytes)
     holomem bridge sync PAIR [--dry-run] | status PAIR | rebind PAIR      (fact bridge: the orchestrator)
+    holomem bridge answer PAIR QUESTION CHOICE                          (fact bridge: answer a question of status)
     holomem bridge pair-add PAIR --config FILE                          (fact bridge: a pair from JSON)
     holomem bridge candidates PAIR [--json] | show PAIR [--purpose send|move] | resolve PAIR BATCH ANSWER...
                                                                         (fact bridge: the owner's answers, local)
@@ -70,6 +71,11 @@ def main(argv: list[str] | None = None) -> int:
     bridge_sub.add_parser("status", help="a pair's state: frozen, links, pending forgets, questions").add_argument(
         "pair")
     bridge_sub.add_parser("rebind", help="start a new generation of a frozen pair (10.4)").add_argument("pair")
+    ans = bridge_sub.add_parser("answer", help="the owner's answer to a question `status` lists (acted on by the "
+                                               "next sync)")
+    ans.add_argument("pair")
+    ans.add_argument("question", type=int, help="the question's number (#N in status)")
+    ans.add_argument("choice", help="one of the choices status names for it")
     pair_add = bridge_sub.add_parser("pair-add", help="make a pair from a JSON configuration file")
     pair_add.add_argument("pair")
     pair_add.add_argument("--config", required=True,

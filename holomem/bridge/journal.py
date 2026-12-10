@@ -119,7 +119,8 @@ _SCHEMA = (
     b           TEXT,
     code        TEXT,
     run         INTEGER,
-    state       TEXT NOT NULL DEFAULT 'open'
+    state       TEXT NOT NULL DEFAULT 'open', -- open / answered / done / dropped / closed
+    answer      TEXT                          -- the owner's choice (`holomem bridge answer`)
 )""",
 )
 _JSON = {"directions", "endpoint", "expect", "detail", "agreed_a_group", "agreed_b_group", "a_digests", "b_digests",
@@ -128,6 +129,22 @@ _JSON = {"directions", "endpoint", "expect", "detail", "agreed_a_group", "agreed
 _LINK_COLUMNS = {"peer_store": "TEXT", "peer_fact": "INTEGER", "peer_state": "TEXT", "promote": "TEXT",
                  "promote_expect": "TEXT", "promote_ops": "TEXT"}
 _PAIR_COLUMNS = {"move_after_days": "INTEGER"}  # phase F5
+_QUESTION_COLUMNS = {"answer": "TEXT"}
+# The owner's choices per kind of question (docs/bridge.md 11-13), and what `rebind` alone answers.
+CHOICES = {
+    "two_edits": ("keep-mine", "take-source"),          # row 9: both sides edited
+    "foreign_change": ("send", "keep"),                 # row 13: a foreign link's source changed
+    "forget_foreign": ("forget-there", "unlink"),       # 12.3
+    "forget_unconfirmed": ("forget-there", "unlink"),   # 12.1: the tombstone does not name the linked text
+    "forget_merged": ("forget-there", "unlink"),        # 12.3
+    "source_merged": ("forget-copy", "unlink"),         # row 14
+    "receiver_merged": ("forget-copy", "unlink"),       # row 15
+    "moved_unknown": ("unlink",),                       # 13: moved on, the journal lacks the main copy
+    "add_refused": ("retry", "drop"),                   # row 2
+    "refused": ("retry", "drop"),
+    "forget_refused": ("retry", "unlink"),
+    "promote_refused": ("retry", "drop"),               # 13
+}
 
 
 def now() -> str:
@@ -174,13 +191,38 @@ class Journal:
             for column, kind in _LINK_COLUMNS.items():
                 if column not in have:
                     self._con.execute(f"ALTER TABLE links ADD COLUMN {column} {kind}")
-            have = {row[1] for row in self._con.execute("PRAGMA table_info(pair)")}
-            for column, kind in _PAIR_COLUMNS.items():
-                if column not in have:
-                    self._con.execute(f"ALTER TABLE pair ADD COLUMN {column} {kind}")
+            for table, columns in (("pair", _PAIR_COLUMNS), ("questions", _QUESTION_COLUMNS)):
+                have = {row[1] for row in self._con.execute(f"PRAGMA table_info({table})")}
+                for column, kind in columns.items():
+                    if column not in have:
+                        self._con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
             _restrict(self.path)
         self._con.row_factory = sqlite3.Row
         self.readonly = readonly
+        self._depth = 0
+
+    @contextlib.contextmanager
+    def tx(self):
+        """One write transaction of the journal (nested calls join it): every write of a step — an intent settled
+        with its link, agreed state and the store's last operation; a re-bind — lands whole or not at all, so a run
+        killed in between leaves the journal as before the step and the next run recovers by lookup (9.5)."""
+        if self._depth:
+            self._depth += 1
+            try:
+                yield
+            finally:
+                self._depth -= 1
+            return
+        self._con.execute("BEGIN IMMEDIATE")
+        self._depth = 1
+        try:
+            yield
+            self._con.execute("COMMIT")
+        except BaseException:
+            self._con.execute("ROLLBACK")
+            raise
+        finally:
+            self._depth = 0
 
     def close(self) -> None:
         self._con.close()
@@ -282,16 +324,48 @@ class Journal:
 
     def ask(self, key: str, kind: str, *, link_id: int | None = None, a: str | None = None, b: str | None = None,
             code: str | None = None, run: int | None = None) -> bool:
-        """A question for the owner, once per key; True when it is new."""
-        cur = self._con.execute("INSERT OR IGNORE INTO questions (key, kind, link_id, a, b, code, run) VALUES "
-                                "(?, ?, ?, ?, ?, ?, ?)", (key, kind, link_id, a, b, code, run))
+        """A question for the owner, once per key; True when it is new, or asked again after an answer was acted on
+        and the same situation came back."""
+        cur = self._con.execute(
+            "INSERT INTO questions (key, kind, link_id, a, b, code, run) VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET state = 'open', answer = NULL, code = excluded.code, run = excluded.run "
+            "WHERE questions.state = 'done'", (key, kind, link_id, a, b, code, run))
         return cur.rowcount > 0
 
     def asked(self, key: str) -> bool:
-        return self._one("SELECT 1 AS x FROM questions WHERE key = ? AND state = 'open'", (key,)) is not None
+        """Waiting for the owner, answered and not acted on yet, or dropped by the owner for good."""
+        return self._one("SELECT 1 AS x FROM questions WHERE key = ? AND state IN ('open', 'answered', 'dropped')",
+                         (key,)) is not None
+
+    def answered(self, key: str) -> str | None:
+        """The owner's choice for the question *key*, while it waits to be acted on."""
+        found = self._one("SELECT answer FROM questions WHERE key = ? AND state = 'answered'", (key,))
+        return found["answer"] if found else None
+
+    def answer(self, question_id: int, choice: str) -> dict:
+        """Record the owner's *choice* for an open question (KeyError: no such open question; ValueError: not one
+        of its choices). The next run acts on it: `drop` then closes it for good."""
+        found = self._one("SELECT * FROM questions WHERE question_id = ? AND state IN ('open', 'answered')",
+                          (question_id,))
+        if found is None:
+            raise KeyError(question_id)
+        if choice not in CHOICES.get(found["kind"], ()):
+            raise ValueError(choice)
+        self._con.execute("UPDATE questions SET state = 'answered', answer = ? WHERE question_id = ?",
+                          (choice, question_id))
+        return {**found, "answer": choice}
+
+    def acted(self, key: str, *, dropped: bool = False) -> None:
+        """An answered question acted on: done (asked again if the same situation comes back), or dropped (never
+        asked again, and what it held back stays held back)."""
+        self._con.execute("UPDATE questions SET state = ? WHERE key = ? AND state = 'answered'",
+                          ("dropped" if dropped else "done", key))
+
+    def answers(self) -> list[dict]:
+        return self._all("SELECT * FROM questions WHERE state = 'answered' ORDER BY question_id")
 
     def questions(self) -> list[dict]:
-        return self._all("SELECT * FROM questions WHERE state = 'open' ORDER BY question_id")
+        return self._all("SELECT * FROM questions WHERE state IN ('open', 'answered') ORDER BY question_id")
 
     def close_questions(self, kind: str) -> None:
         self._con.execute("UPDATE questions SET state = 'closed' WHERE kind = ? AND state = 'open'", (kind,))

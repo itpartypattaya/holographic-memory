@@ -212,6 +212,15 @@ not saying the fact is true. The full rules are in [`docs/bridge.md`](docs/bridg
    earlier than 7 days after it arrived (`move_after_days` in the pair's file).
 5. `holomem bridge status <pair>` says what the last runs left (questions, forgets waiting); `holomem bridge check
    <pair>` shows every store of the pair — role, versions, identity, links, the topics you excluded — reading only.
+6. A run that cannot decide on its own asks you: `status` lists each question as `#N kind` with its choices, and
+   `holomem bridge answer <pair> <N> <choice>` records yours; the next `sync` acts on it. The choices:
+   both sides edited a fact (`two_edits`): `keep-mine` (this copy keeps its edit) or `take-source`; a linked copy of
+   another fact changed (`foreign_change`): `send` or `keep`; a forget that cannot be confirmed or crosses a foreign
+   or merged link (`forget_unconfirmed`, `forget_foreign`, `forget_merged`): `forget-there` or `unlink`; a fact
+   merged into another on one side (`source_merged`, `receiver_merged`): `forget-copy` or `unlink`; a fact refused
+   by the other side (`add_refused`, `refused`, `promote_refused`): `retry` or `drop` (a move dropped half-way takes
+   the copy back out of the main store); a forget refused (`forget_refused`): `retry` or `unlink`; a moved fact the
+   journal lost track of (`moved_unknown`): `unlink`. A frozen pair is answered by `holomem bridge rebind <pair>`.
 
 **Who receives the text of a fact, at each step**
 
