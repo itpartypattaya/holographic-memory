@@ -11,8 +11,9 @@ answer is `{"protocol": "bridge/1", "error": {"code": ...}}`, nothing else. Then
 `create: true` makes the receiving store, a history newer than this release knows is `store_too_new`, and the store's
 own identity is compared with the request's `dst_base` / `store` there, so another file at the path is not written to.
 An endpoint writes only into a store meant for it (8.8, T-ID-08): `apply` on a store that is not the pair's receiving
-store takes only `begin_run`, `forget` and — into holomem's configured main store — `promote_add`, anything else is
-`not_a_receiver` for the whole request; `identify` with `create: true` only at the pair's inbox path
+store takes only `begin_run`, `forget` and — in holomem's configured main store — `promote_add` and the edits
+(`change`, `correct`, `end`, `resume`, `revert`) of a fact promoted there; anything else is `not_a_receiver` for the
+whole request; `identify` with `create: true` only at the pair's inbox path
 (`<home>/bridge/<pair>/inbox.db`) and only while that store holds no fact or already is the receiver.
 `export` and `lookup` read through a read-only connection: no DDL, no meta key, no receipt (2.7).
 
@@ -340,6 +341,34 @@ def _may_create(db: Path, pair: str, found: dict | None) -> bool:
         con.close()
 
 
+_EDITS = ("change", "correct", "end", "resume", "revert")
+
+
+def _meant_for(db: Path, pair: str, ops: list[dict]) -> bool:
+    """What a store that is not the pair's receiver takes (8.8): `begin_run` and `forget` anywhere; in holomem's main
+    store also `promote_add`, and the edits of a fact promoted there (it holds a `promote_add` receipt of the pair
+    naming that target), so a source's later edit still reaches the moved copy. Read-only."""
+    if all(o["kind"] in ("begin_run", "forget") for o in ops):
+        return True
+    if not _is_main(db):
+        return False
+    targets = {int(o["target"]) for o in ops if o["kind"] in _EDITS}
+    if any(o["kind"] not in ("begin_run", "forget", "promote_add", *_EDITS) for o in ops):
+        return False
+    if not targets:
+        return True
+    con = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        found = {int(r[0]) for r in con.execute(
+            f"SELECT DISTINCT target_fact_id FROM bridge_receipts WHERE pair = ? AND kind = 'promote_add' AND "
+            f"target_fact_id IN ({', '.join('?' * len(targets))})", (pair, *sorted(targets)))}
+    except sqlite3.DatabaseError:  # no receipts table: nothing was promoted here
+        return False
+    finally:
+        con.close()
+    return targets <= found
+
+
 def _is_main(db: Path) -> bool:
     """The store holomem is configured to use (`db_path`): the main store, where promote moves inbox facts (13)."""
     from .. import config
@@ -455,8 +484,7 @@ def handle(doc: dict, db: Path) -> tuple[int, dict]:
             store.close()
     if found["base_id"] != doc["dst_base"]:  # 8.3 step 1, before the store is opened for writing (3.1)
         raise Refused("wrong_store")
-    if found["role"] != bs.ROLE_RECEIVER and not all(  # 8.8, T-ID-08: received facts only where they belong
-            o["kind"] in ("begin_run", "forget") or (o["kind"] == "promote_add" and _is_main(db)) for o in doc["ops"]):
+    if found["role"] != bs.ROLE_RECEIVER and not _meant_for(db, pair, doc["ops"]):  # 8.8, T-ID-08
         raise Refused("not_a_receiver")
     store = _writer(db, found["hrr_dim"], quarantine=found["role"] == bs.ROLE_RECEIVER)
     try:

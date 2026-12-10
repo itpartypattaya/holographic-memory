@@ -15,6 +15,7 @@ Every test ends with the no-text check of F3 (journal, reports, status, receipts
 """
 from __future__ import annotations
 
+import json
 import logging
 import secrets
 import sqlite3
@@ -100,13 +101,12 @@ def test_a_fact_allowed_to_move_on_is_moved_into_the_main_store(w):
     sent = len(w.requests)
     assert w.sync().operations == 0 and kinds(w, sent) == [], "the moved copy's tombstone is no forget of the link"
     assert w.head("src", a)["status"] == "current"
-    # after the move the link names the main copy; the main store is not a receiver, so a change at the source is
-    # the person's question, never a write there (8.8 rev. 3: an endpoint writes only into a store meant for it)
+    # after the move the link names the main copy, and a source's edit still reaches it (8.8: the main store takes
+    # the edits of a fact promoted there)
     w.edit("src", "change", a, TEXT_B, approve=True)
     sent = len(w.requests)
     assert w.sync().code == "ok"
-    assert w.applied(sent) == [] and w.text_of("main", m) == TEXT_A
-    assert [q["kind"] for q in w.questions()] == ["main_change"]
+    assert w.applied(sent) == [("main", "change")] and w.text_of("main", m) == TEXT_B
 
 
 def _base(w, label) -> str:
@@ -397,3 +397,27 @@ def test_e2e_a_move_through_the_endpoint_processes(w):
     assert report.results == {"added": 1, "bound": 1, "moved": 1}
     assert len(main_ids(w, TEXT_A)) == 1 and w.head("inbox", b)["status"] == "forgotten"
     assert w.link()["b_store"] == "main"
+
+
+def test_the_main_store_takes_edits_only_of_a_fact_promoted_there(w):
+    """8.8: the main store is no receiver; it takes a source's edit of a promoted fact, and refuses the same edit
+    aimed at a fact of the person's own (no promote_add receipt), as a whole, nothing written."""
+    from pathlib import Path
+
+    from holomem.bridge.endpoint import answer
+
+    a, _b, m = promoted(w)
+    w.edit("src", "change", a, TEXT_B, approve=True)
+    sent = len(w.requests)
+    w.sync()
+    (doc,) = [r for label, r in w.requests[sent:] if label == "main" and r["op"] == "apply"
+              and r["ops"][0]["kind"] == "change"]
+    assert w.text_of("main", m) == TEXT_B
+    own = main_ids(w, TEXT_K)[0]
+    aimed = json.loads(json.dumps(doc))
+    aimed["ops"][0]["target"] = own
+    aimed["ops"][0]["expect"]["fact_id"] = own
+    receipts = len(w.receipts("main"))
+    status, got = answer(json.dumps(aimed).encode("utf-8"), Path(w.paths["main"]))
+    assert (status, got) == (2, {"protocol": "bridge/1", "error": {"code": "not_a_receiver"}})
+    assert w.text_of("main", own) == TEXT_K and len(w.receipts("main")) == receipts

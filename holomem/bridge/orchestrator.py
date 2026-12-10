@@ -483,10 +483,6 @@ class Orchestrator:
             return
         if journal.asked(f"refused|{lid}|{entry['fingerprint']}"):
             return  # this revision was refused there before: the owner's question stands
-        if stores[b_label]["role"] == "main":  # moved on into the person's own store: written only by them (8.8)
-            plan.questions.append((f"main_change|{lid}|{entry['fingerprint']}", "main_change", lid, ln["a"], ln["b"],
-                                   None))
-            return
         op = self._change(ln, entry, a_side, b_label)
         if op is not None:
             plan.ops.append(op)
