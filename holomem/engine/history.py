@@ -594,6 +594,10 @@ class HistoryMixin:
             return {"fact_id": fact_id, "status": "ended", "valid_to": end or today, "exact": end is not None}
 
     def _end(self, fact, cur, end: str, exact: bool) -> None:
+        # the names declared while it held, kept for a revert of the end (version_names; closed by itself: no new
+        # version closes it). Without them the revert gave the fact back without the names someone declared
+        # (bridge/1: the reverted revision is then not the one approved, 2026-12-10)
+        self._record_version_names(cur["version_id"], fact["fact_id"], cur["version_id"])
         self._close_version(cur["version_id"], "ended", valid_to=end, exact=exact, trust=fact["trust_score"])
         self._delete_fact_row(fact["fact_id"], fact["category"])
 
@@ -663,8 +667,10 @@ class HistoryMixin:
                 self._screened(last, screen)
                 self._write("UPDATE fact_versions SET status = 'current', valid_to = NULL, valid_to_exact = 1, "
                             "closed_at = NULL, superseded_by = NULL WHERE version_id = ?", (last["version_id"],))
+                names = self._take_version_names(last["version_id"], last["version_id"])  # None: ended by an older one
                 self._insert_fact_row(fact_id, self._version(last["version_id"]),
-                                      trust=last["trust_score"] if last["trust_score"] is not None else self.default_trust)
+                                      trust=last["trust_score"] if last["trust_score"] is not None else self.default_trust,
+                                      entities=names or ())
                 return {"fact_id": fact_id, "status": "reverted", "current_version": int(last["seq"])}
             cur = self._current_version(fact_id)
             prev = self._version(cur["supersedes"])

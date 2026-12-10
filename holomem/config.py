@@ -43,6 +43,8 @@ _KEYS: dict[str, tuple] = {
     # the task-outcome journal (journal.py): receipts of what recall and search offered, outcomes the agent reports
     "experience": (False, "bool", None),
     "experience_trace": (False, "bool", None),
+    # the one line of `holomem status` that tells a newcomer about the fact bridge (once per home)
+    "bridge_hint": (True, "bool", None),
     # search by meaning (ONLINE when on): the embedding_* keys, read by the engine (embeddings.Settings)
     "embeddings": (False, "bool", None),
     "embedding_url": ("https://api.openai.com/v1", "text", None),
@@ -88,6 +90,7 @@ class Config:
     self_names: tuple = ()
     experience: bool = False
     experience_trace: bool = False
+    bridge_hint: bool = True
     embeddings: bool = False
     embedding_url: str = "https://api.openai.com/v1"
     embedding_model: str = "text-embedding-3-small"

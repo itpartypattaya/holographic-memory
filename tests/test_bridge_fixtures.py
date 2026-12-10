@@ -213,7 +213,7 @@ def _check_op_id(request: dict, op: dict) -> None:
     else:
         base, rest = op["src"].split(":")
         fact_id, version_id = (int(x) for x in rest.split("@"))
-        items = ["bridge-op/1", request["generation"], base, request["dst_base"], fact_id, version_id,
+        items = ["bridge-op/2", request["generation"], request["epoch"], base, request["dst_base"], fact_id, version_id,
                  op["src_fingerprint"], op["kind"], _expected_target(request["dst_base"], op)]
     assert op["op_id"] == op_id(items), op["kind"]
 

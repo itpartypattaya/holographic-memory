@@ -97,7 +97,7 @@ def add_op(rcv, content: str, *, src: str = SRC_A, fact: int = 12, version: int 
 
     rev = revision(content, **fields)
     fp = fingerprint(bytes(16), rev, [])  # any key: the source's fingerprint is only carried, never compared here
-    oid = op_id(PAIR_KEY, rcv.generation, src, rcv.dst_base, fact, version, fp, "add", None)
+    oid = op_id(PAIR_KEY, rcv.generation, rcv.epoch, src, rcv.dst_base, fact, version, fp, "add", None)
     return {"op_id": oid, "kind": "add", "src": f"{src}:{fact}@{version}", "src_fingerprint": fp, "revision": rev}
 
 
@@ -107,7 +107,7 @@ def link_op(rcv, content: str, target: int, expect: dict, **fields) -> dict:
     rev = revision(content, **fields)
     fp = fingerprint(bytes(16), rev, [])
     expected = f"{rcv.dst_base}:{target}@{expect['version_id']}|{expect['fingerprint']}"
-    return {"op_id": op_id(PAIR_KEY, rcv.generation, SRC_A, rcv.dst_base, 12, 12, fp, "link", expected),
+    return {"op_id": op_id(PAIR_KEY, rcv.generation, rcv.epoch, SRC_A, rcv.dst_base, 12, 12, fp, "link", expected),
             "kind": "link", "src": f"{SRC_A}:12@12", "src_fingerprint": fp, "revision": rev, "target": target,
             "expect": expect}
 
@@ -440,14 +440,15 @@ def test_a_repeat_or_an_out_of_step_link_writes_nothing_even_after_an_older_writ
     from holomem.bridge_store import Receiver
 
     mine = call(tools, "memory_add", content=TEXT, origin="said")["fact_id"]
-    op = link_op(rcv, TEXT, mine, expect_of(tools.store, mine))
+    agreed = expect_of(tools.store, mine)  # read before the older writer: its change leaves the fact unsettled (8.8)
+    op = link_op(rcv, TEXT, mine, agreed)
     assert rcv.apply(op)["result"] == "linked"
     _older_writer_changes(tools.store, mine, TEXT_2)
     versions = rows(tools.store, "SELECT version_id, status FROM fact_versions WHERE fact_id = ?", (mine,))
     assert rcv.apply(op)["result"] == "repeat"
     late = Receiver(tools.store, pair="p1", generation=rcv.generation + 1, epoch=rcv.epoch, src_side="hermes",
                     dst_base=rcv.dst_base)
-    assert late.apply(link_op(late, TEXT_2, mine, expect_of(tools.store, mine)))["result"] == "wrong_generation"
+    assert late.apply(link_op(late, TEXT_2, mine, agreed))["result"] == "wrong_generation"
     assert rows(tools.store, "SELECT version_id, status FROM fact_versions WHERE fact_id = ?", (mine,)) == versions
 
 
@@ -588,7 +589,7 @@ def test_t_rcp_04_the_same_fact_and_version_from_two_sources_are_two_operations(
     one = add_op(rcv, TEXT, src=SRC_A)
     two = add_op(rcv, TEXT_2, src=SRC_B)
     two["src_fingerprint"] = one["src_fingerprint"]  # only the source store differs
-    two["op_id"] = op_id(PAIR_KEY, 1, SRC_B, rcv.dst_base, 12, 12, one["src_fingerprint"], "add", None)
+    two["op_id"] = op_id(PAIR_KEY, 1, rcv.epoch, SRC_B, rcv.dst_base, 12, 12, one["src_fingerprint"], "add", None)
     assert one["op_id"] != two["op_id"]
     assert rcv.apply(one)["result"] == "added" and rcv.apply(two)["result"] == "added"
     receipts = rows(tools.store, "SELECT src_base, src_fact_id, src_version_id, op_id FROM bridge_receipts "

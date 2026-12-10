@@ -67,8 +67,9 @@ def op_id(items: list) -> str:
     return "op1:" + hmac.new(PAIR_KEY, dumps(items), hashlib.sha256).hexdigest()
 
 
-def write_op(src_base, dst_base, src_fact, src_version, src_fp, kind, expected):
-    return op_id(["bridge-op/1", GEN, src_base, dst_base, src_fact, src_version, src_fp, kind, expected])
+def write_op(src_base, dst_base, src_fact, src_version, src_fp, kind, expected, epoch=7):
+    """*epoch*: the header epoch of the request the operation is sent in (docs/bridge.md 8.5)."""
+    return op_id(["bridge-op/2", GEN, epoch, src_base, dst_base, src_fact, src_version, src_fp, kind, expected])
 
 
 def run_op(base: str, new_epoch: int) -> str:  # the epoch begin_run sets: expect_epoch + 1
@@ -122,15 +123,20 @@ def vectors() -> dict:
     digests = [{"base": SRC, "text": t, "normalized": normalize(t), "digest": digest(SRC, t)} for t in texts]
     assert len({d["digest"] for d in digests[:3]}) == 1  # normalised alike: both edges trimmed
     p = fps["plain"]["fingerprint"]
+    ended_fp = fps["ended"]["fingerprint"]
+    end_target = f"{DST}:31@40|{fingerprint(DST, base)}"
     ops = [
-        {"why": "add from source A #12 v12", "items": ["bridge-op/1", GEN, SRC, DST, 12, 12, p, "add", None]},
-        {"why": "same #12 v12 from source B: must differ", "items": ["bridge-op/1", GEN, SRC2, DST, 12, 12, p, "add", None]},
+        {"why": "add from source A #12 v12", "items": ["bridge-op/2", GEN, 7, SRC, DST, 12, 12, p, "add", None]},
+        {"why": "same #12 v12 from source B: must differ",
+         "items": ["bridge-op/2", GEN, 7, SRC2, DST, 12, 12, p, "add", None]},
         {"why": "end of the same fact: must differ from its add",
-         "items": ["bridge-op/1", GEN, SRC, DST, 12, 12, fps["ended"]["fingerprint"], "end",
-                   f"{DST}:31@40|{fingerprint(DST, base)}"]},
+         "items": ["bridge-op/2", GEN, 7, SRC, DST, 12, 12, ended_fp, "end", end_target]},
+        {"why": "the same end again in a later run, after an end -> revert on both sides: must differ (T-RCP-08)",
+         "items": ["bridge-op/2", GEN, 9, SRC, DST, 12, 12, ended_fp, "end", end_target]},
         {"why": "metadata changed in place, same version id: must differ",
-         "items": ["bridge-op/1", GEN, SRC, DST, 12, 12, fps["category_changed_in_place"]["fingerprint"], "add", None]},
-        {"why": "next generation of the pair: must differ", "items": ["bridge-op/1", 2, SRC, DST, 12, 12, p, "add", None]},
+         "items": ["bridge-op/2", GEN, 7, SRC, DST, 12, 12, fps["category_changed_in_place"]["fingerprint"], "add", None]},
+        {"why": "next generation of the pair: must differ",
+         "items": ["bridge-op/2", 2, 7, SRC, DST, 12, 12, p, "add", None]},
         {"why": "begin_run setting epoch 7 on the receiver", "items": ["bridge-run/1", GEN, DST, 7]},
     ]
     for entry in ops:
@@ -161,7 +167,7 @@ def messages() -> dict:
     m["identify-request"] = {"protocol": P, "op": "identify", "pair": "p1"}
     m["identify-answer"] = {"protocol": P, "side": "holomem", "base_id": DST, "epoch": 6, "generation": GEN,
                             "last_op": write_op(SRC, DST, 2, 2, s(rev("Marker 1a1a: an earlier test fact.")), "add",
-                                                None)}
+                                                None, epoch=6)}
 
     linked = [(13, 13, r13), (9, 11, r9a), (10, 15, r10a), (3, 3, r3), (5, 17, ended(r5)), (11, 19, r11a), (4, 4, r4),
               (20, 20, rev("Marker 0d0d: excluded test fact.")), (21, 22, rev("Marker 0e0e: test fact edited."))]
@@ -245,7 +251,7 @@ def messages() -> dict:
 
     refusals = ["exists", "forgotten_here", "past_version_here", "merged_here", "screened", "changed_since",
                 "target_merged", "target_forgotten", "not_same_fact", "not_same_text", "group_changed", "already",
-                "wrong_store", "wrong_generation", "epoch_mismatch", "rolled_back", "not_approved"]
+                "wrong_generation", "epoch_mismatch", "rolled_back", "not_approved"]
     m["apply-refusals"] = {"protocol": P, "side": "holomem", "base_id": DST, "epoch": 7, "generation": GEN, "results": [
         {"op_id": write_op(SRC, DST, 100 + i, 100 + i, s(rev(f"Marker r{i:02d}: refused test fact.")), "add", None),
          "result": code} for i, code in enumerate(refusals)] + [
@@ -268,7 +274,7 @@ def messages() -> dict:
     shown = state(DST, 31, 40, r12)
     m["export-promote-request"] = {"protocol": P, "op": "export", "pair": "p1", "generation": GEN, "store": DST,
                                    "purpose": "promote", "linked": [], "candidates": True}
-    p_add = write_op(DST, MAIN, 31, 40, d(r12), "promote_add", None)
+    p_add = write_op(DST, MAIN, 31, 40, d(r12), "promote_add", None, epoch=4)
     m["promote-add-request"] = {"protocol": P, "op": "apply", "pair": "p1", "generation": GEN, "epoch": 4,
                                 "src_side": "holomem", "dst_base": MAIN, "ops": [
         {"op_id": p_add, "kind": "promote_add", "src": f"{DST}:31@40", "src_fingerprint": d(r12), "revision": r12}]}
@@ -293,7 +299,8 @@ def messages() -> dict:
                                               "target": {"fact_id": 31, "status": "forgotten"}, "scrub": "done"}]}
 
     # the owner forgets the promoted fact in the main store: the forget goes back to the source over the link
-    back = write_op(MAIN, SRC, 77, 90, fingerprint(MAIN, r12), "forget", f"{SRC}:12@12|{digest(SRC, r12['content'])}")
+    back = write_op(MAIN, SRC, 77, 90, fingerprint(MAIN, r12), "forget", f"{SRC}:12@12|{digest(SRC, r12['content'])}",
+                    epoch=8)
     m["forget-back-request"] = {"protocol": P, "op": "apply", "pair": "p1", "generation": GEN, "epoch": 8,
                                 "src_side": "holomem", "dst_base": SRC, "ops": [
         {"op_id": back, "kind": "forget", "src": f"{MAIN}:77@90", "src_fingerprint": fingerprint(MAIN, r12),

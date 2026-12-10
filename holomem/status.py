@@ -97,6 +97,11 @@ def main() -> int:
     print(f"python: {install.python_path()}")
     print(f"claude code: {_claude_state()}")
     print(f"codex: {_codex_state()}")
+    from .bridge.guide import hint
+
+    line = hint(cfg.bridge_hint)
+    if line:
+        print(line)
     return 0 if cfg.usable else 1
 
 
