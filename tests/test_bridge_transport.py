@@ -435,3 +435,27 @@ def test_a_request_over_the_limit_is_not_sent(place):
         transport.call(transport.Local(_endpoint_argv(place, "echo")), request, timeout=60)
     assert "я" not in str(refused.value)
     assert _calls(place) == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="console windows are a Windows matter")
+def test_a_sync_run_without_a_console_starts_its_endpoint_without_a_window(tmp_path):
+    """`holomem bridge sync` runs on a schedule through pythonw (no console). Each endpoint it starts — ssh, or a local
+    launcher — is a console program: started plainly it gets a console window of its own, flashed on the person's
+    screen at every run. The endpoint here reports whether it has a console window; the run gets its answer and the
+    endpoint has none."""
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    if not pythonw.is_file():
+        pytest.skip("no pythonw.exe beside this interpreter")
+    endpoint = tmp_path / "endpoint.py"
+    endpoint.write_text("import ctypes, json, sys\nsys.stdin.buffer.read()\n"
+                        "print(json.dumps({'protocol': 'bridge/1', 'window': bool(ctypes.windll.kernel32.GetConsoleWindow())}))\n",
+                        encoding="utf-8")
+    runner = tmp_path / "runner.py"
+    runner.write_text("import json, sys\nsys.path.insert(0, sys.argv[1])\nfrom holomem.bridge import transport\n"
+                      "got = transport.call(transport.Local((sys.argv[2], sys.argv[3])), {'protocol': 'bridge/1'}, timeout=60)\n"
+                      "open(sys.argv[4], 'w').write(json.dumps(got.document if isinstance(got, transport.Answer) else str(got)))\n",
+                      encoding="utf-8")
+    out = tmp_path / "out.json"
+    root = str(Path(__file__).resolve().parent.parent)
+    subprocess.run([str(pythonw), str(runner), root, sys.executable, str(endpoint), str(out)], timeout=120, check=True)
+    assert json.loads(out.read_text(encoding="utf-8")) == {"protocol": "bridge/1", "window": False}
