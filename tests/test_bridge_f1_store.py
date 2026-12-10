@@ -440,14 +440,15 @@ def test_a_repeat_or_an_out_of_step_link_writes_nothing_even_after_an_older_writ
     from holomem.bridge_store import Receiver
 
     mine = call(tools, "memory_add", content=TEXT, origin="said")["fact_id"]
-    op = link_op(rcv, TEXT, mine, expect_of(tools.store, mine))
+    agreed = expect_of(tools.store, mine)  # read before the older writer: its change leaves the fact unsettled (8.8)
+    op = link_op(rcv, TEXT, mine, agreed)
     assert rcv.apply(op)["result"] == "linked"
     _older_writer_changes(tools.store, mine, TEXT_2)
     versions = rows(tools.store, "SELECT version_id, status FROM fact_versions WHERE fact_id = ?", (mine,))
     assert rcv.apply(op)["result"] == "repeat"
     late = Receiver(tools.store, pair="p1", generation=rcv.generation + 1, epoch=rcv.epoch, src_side="hermes",
                     dst_base=rcv.dst_base)
-    assert late.apply(link_op(late, TEXT_2, mine, expect_of(tools.store, mine)))["result"] == "wrong_generation"
+    assert late.apply(link_op(late, TEXT_2, mine, agreed))["result"] == "wrong_generation"
     assert rows(tools.store, "SELECT version_id, status FROM fact_versions WHERE fact_id = ?", (mine,)) == versions
 
 

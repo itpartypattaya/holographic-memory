@@ -8,6 +8,7 @@
     holomem export [--out FILE] [--category C] [--min-trust X] [--limit N]   (the store as Markdown)
     holomem export --journal [--days N] [--out FILE]                    (the task-outcome journal as Markdown)
     holomem status
+    holomem bridge endpoint --db PATH                                   (fact bridge: one request on stdin, bytes)
 """
 from __future__ import annotations
 
@@ -54,9 +55,13 @@ def main(argv: list[str] | None = None) -> int:
     exp.add_argument("--journal", action="store_true", help="the task-outcome journal instead of the facts")
     exp.add_argument("--days", type=int, default=30, help="--journal: the attempts of the last N days (1-30)")
     sub.add_parser("status", help="settings, database, facts")
+    bridge = sub.add_parser("bridge", help="the fact bridge bridge/1 (docs/bridge.md)")
+    bridge_sub = bridge.add_subparsers(dest="bridge_command", required=True)
+    endpoint = bridge_sub.add_parser("endpoint", help="answer one request (stdin) about the store at --db (stdout)")
+    endpoint.add_argument("--db", required=True, help="the store: its path, never guessed")
     args = parser.parse_args(argv)
 
-    if args.command not in ("hook", "mcp"):  # those two write bytes; the rest print notes in any language
+    if args.command not in ("hook", "mcp", "bridge"):  # those write bytes; the rest print notes in any language
         for stream in (sys.stdout, sys.stderr):
             try:
                 stream.reconfigure(encoding="utf-8", errors="replace")
@@ -82,6 +87,10 @@ def main(argv: list[str] | None = None) -> int:
         from .export import main as export_main
 
         return export_main(args)
+    if args.command == "bridge":
+        from .bridge.endpoint import main as endpoint_main
+
+        return endpoint_main(args.db)
     if args.command == "embed":
         from .embed import main as embed_main
 
