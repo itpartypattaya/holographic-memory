@@ -465,7 +465,7 @@ and never stores it (T-EXP-02). Example: `messages/export-request.json`, `export
 | `{"target": fact_id}` | `state`: `status` (`current` / `ended` / `merged` with `into` / `forgotten` with `digests` / `unknown`), `version_id`, `fingerprint`, `digest`, `group` |
 | `{"target": fact_id, "compare": revision}` | the same, and `compare`: `same` (the fingerprint this store computes for the revision, with the target's own names, equals the target's), `same_core` (only the core fingerprints are equal: the same text, other dates or status), or `different` |
 
-`group` is the sorted list of fact ids merged into the target (empty when none). `compare` sends a source text to the
+`group` is the sorted list of fact ids merged into the target (empty when none). In the holomem inbox, the state of a forgotten fact carries `moved: true` when its forget was a promote cleanup (a `promote_clear` receipt flagged `moved`), so the orchestrator tells a move from an owner's forget by the store, not by its journal (10.4). `compare` sends a source text to the
 store that already holds an approved copy of it; the answer is a code.
 
 ### 8.3 `apply`: the operations
