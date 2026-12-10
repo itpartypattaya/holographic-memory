@@ -364,10 +364,8 @@ class Receiver:
         with store._lock:
             if _meta(store, STORE_ID_KEY) != self.dst_base:  # before any write: another file is not written to
                 return {"op_id": oid, "result": "wrong_store"}
-            if kind == "link":  # a text an older release changed in place becomes its version first, in a transaction
-                store.require_history()  # of its own (as the store's `expecting`): the link itself writes only its
-                with store._tx():  # receipt
-                    store._reconcile_history()
+            if kind != "begin_run":
+                store.require_history()
             with store._tx():
                 found = self.receipt(oid)
                 if found is not None:
@@ -379,6 +377,11 @@ class Receiver:
                     return {"op_id": oid, "result": "wrong_generation"}
                 if self.epoch != head["epoch"]:
                     return {"op_id": oid, "result": "epoch_mismatch", "epoch": head["epoch"]}
+                # Only now, allowed to write and in the operation's own transaction: a text an older release changed
+                # in place becomes its version, so `link` compares the head the store's `expecting` would and `add`
+                # finds the text it replaced as a past version (review of PR #15). A repeat, a refused run or another
+                # store are not written to at all (8.3, 8.5, 3.1).
+                store._reconcile_history()
                 result, target, before = self._add(op) if kind == "add" else self._link(op)
                 now = state(store, target) if target is not None else None
                 self._write_receipt(op, result, target, before, now)
@@ -467,8 +470,8 @@ class Receiver:
 
     def _link(self, op: dict) -> tuple[str, int | None, int | None]:
         """No write but the receipt: the target is named as the copy of the source's fact (kind=foreign). First the
-        whole `expect` (8.6): the head's version id, as the store's `expecting` compares it (history reconciled before
-        the transaction), then fingerprint and status; a target gone or merged is not in it either: `changed_since`
+        whole `expect` (8.6): the head's version id, as the store's `expecting` compares it (history reconciled in
+        the operation's transaction, after the run's checks), then fingerprint and status; a target gone or merged is not in it either: `changed_since`
         with its state. Then the text, exactly: `not_same_text`. No confirmation, no names, no new version."""
         store, target, expect = self.store, int(op["target"]), op["expect"]
         head = store._head_version(target)

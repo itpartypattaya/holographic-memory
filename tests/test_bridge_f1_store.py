@@ -423,6 +423,44 @@ def test_link_refuses_a_target_that_moved_on_or_says_something_else(tools, rcv):
     assert rows(tools.store, "SELECT * FROM fact_confirmations") == []
 
 
+def _older_writer_changes(store, fact_id: int, content: str) -> None:
+    """What a release without history does to a fact: `facts` gets the new text in place, no version is written."""
+    con = sqlite3.connect(store.db_path)
+    try:
+        con.execute("UPDATE facts SET content = ? WHERE fact_id = ?", (content, fact_id))
+        con.commit()
+    finally:
+        con.close()
+
+
+def test_a_repeat_or_an_out_of_step_link_writes_nothing_even_after_an_older_writer(tools, rcv):
+    """Review of PR #15 (P2): a repeat writes nothing (8.5), and an operation out of step is refused before anything
+    is written (8.3), also when an older release changed the target in place and its history waits to be brought in
+    line: that waits for an operation allowed to write."""
+    from holomem.bridge_store import Receiver
+
+    mine = call(tools, "memory_add", content=TEXT, origin="said")["fact_id"]
+    op = link_op(rcv, TEXT, mine, expect_of(tools.store, mine))
+    assert rcv.apply(op)["result"] == "linked"
+    _older_writer_changes(tools.store, mine, TEXT_2)
+    versions = rows(tools.store, "SELECT version_id, status FROM fact_versions WHERE fact_id = ?", (mine,))
+    assert rcv.apply(op)["result"] == "repeat"
+    late = Receiver(tools.store, pair="p1", generation=rcv.generation + 1, epoch=rcv.epoch, src_side="hermes",
+                    dst_base=rcv.dst_base)
+    assert late.apply(link_op(late, TEXT_2, mine, expect_of(tools.store, mine)))["result"] == "wrong_generation"
+    assert rows(tools.store, "SELECT version_id, status FROM fact_versions WHERE fact_id = ?", (mine,)) == versions
+
+
+def test_an_add_of_a_text_an_older_writer_replaced_is_a_past_version_here(tools, rcv):
+    """Review of PR #15 (P2): an older release changed the fact's text in place; the text it replaced is a past
+    version of this store, so `add` refuses it as `past_version_here` instead of bringing the old claim back."""
+    mine = call(tools, "memory_add", content=TEXT, origin="said")["fact_id"]
+    _older_writer_changes(tools.store, mine, TEXT_2)
+    answer = rcv.apply(add_op(rcv, TEXT))
+    assert answer["result"] == "past_version_here"
+    assert rows(tools.store, "SELECT fact_id FROM facts WHERE content = ?", (TEXT,)) == []
+
+
 # -- receipts (8.4, 8.5) --------------------------------------------------------------------------------------------
 
 def test_t_rcp_01_a_refusal_has_a_receipt_and_its_repeat_answers_it_without_checking_again(tools, rcv):
