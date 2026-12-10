@@ -631,7 +631,9 @@ class Receiver:
         answer: dict = {"op_id": oid, "result": result}
         if now is not None:
             answer["target"] = now
-        if "merged_copies" in extra:  # a forget done: the file rewrite runs after its transaction (12.4)
+        if kind == "forget" and result in ("forgotten", "already"):
+            # the file rewrite runs after its transaction (12.4); a forget of a gone fact retries a rewrite another
+            # process blocked before (forget_fact's own rule), so the orchestrator's retry learns where it stands
             answer["scrub"] = "done" if store.scrub() else "pending"
         answer.update(extra)
         return answer

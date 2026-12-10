@@ -581,19 +581,26 @@ def test_t_priv_06_the_bridge_never_parses_tool_or_importer_output():
     """Ordinary tools and importers print text (a hint may quote a fact): the bridge's modules do not import the
     importers, the exporters, the hooks or the MCP server, and never call a tool to read its answer."""
     modules = [ROOT / "holomem" / "bridge_store.py", *sorted((ROOT / "holomem" / "bridge").glob("*.py"))]
-    banned_modules = {"importers", "export", "hooks", "mcp_server", "journal", "extract"}
+    banned = {f"holomem.{name}" for name in ("importers", "export", "hooks", "mcp_server", "journal", "extract")}
     for path in modules:
+        package = ".".join(path.relative_to(ROOT).with_suffix("").parts[:-1])  # holomem or holomem.bridge
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
-                names = {(node.module or "").rsplit(".", 1)[-1]} | {a.name for a in node.names}
-                assert not names & banned_modules, (path.name, node.module)
-                if (node.module or "").endswith("tools"):
+                # the module as imported, relative imports resolved: holomem.bridge.journal (the orchestrator's
+                # text-free journal, 9.1) is not holomem.journal (the task-outcome journal, which may quote text)
+                base = ".".join(package.split(".")[:len(package.split(".")) - node.level + 1]) if node.level else ""
+                module = ".".join(x for x in (base, node.module or "") if x)
+                found = {module} | {f"{module}.{a.name}" for a in node.names}
+                assert not found & banned, (path.name, node.lineno)
+                if module == "holomem.tools":
                     assert {a.name for a in node.names} <= {"_PERSON", "write_problem"}, (path.name, node.lineno)
             elif isinstance(node, ast.Import):
-                assert not any(a.name.rsplit(".", 1)[-1] in banned_modules for a in node.names), path.name
-            elif isinstance(node, ast.Attribute):
-                assert not (node.attr == "call" or node.attr.startswith("memory_")), (path.name, node.lineno)
+                assert not any(a.name in banned for a in node.names), path.name
+            elif isinstance(node, ast.Attribute):  # a tool's call; the transport's own call (F6) carries requests
+                transport_call = node.attr == "call" and isinstance(node.value, ast.Name) and node.value.id == "transport"
+                assert transport_call or not (node.attr == "call" or node.attr.startswith("memory_")), (path.name,
+                                                                                                      node.lineno)
 
 
 @pytest.mark.parametrize("kind", ["change", "correct"])

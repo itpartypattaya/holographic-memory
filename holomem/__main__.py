@@ -9,6 +9,8 @@
     holomem export --journal [--days N] [--out FILE]                    (the task-outcome journal as Markdown)
     holomem status
     holomem bridge endpoint --db PATH                                   (fact bridge: one request on stdin, bytes)
+    holomem bridge sync PAIR [--dry-run] | status PAIR | rebind PAIR      (fact bridge: the orchestrator)
+    holomem bridge pair-add PAIR --config FILE                          (fact bridge: a pair from JSON)
 """
 from __future__ import annotations
 
@@ -59,6 +61,17 @@ def main(argv: list[str] | None = None) -> int:
     bridge_sub = bridge.add_subparsers(dest="bridge_command", required=True)
     endpoint = bridge_sub.add_parser("endpoint", help="answer one request (stdin) about the store at --db (stdout)")
     endpoint.add_argument("--db", required=True, help="the store: its path, never guessed")
+    sync = bridge_sub.add_parser("sync", help="one run of a pair (--dry-run: read only, print the plan)")
+    sync.add_argument("pair")
+    sync.add_argument("--dry-run", action="store_true", help="read only: no lock, no write, the plan printed")
+    bridge_sub.add_parser("status", help="a pair's state: frozen, links, pending forgets, questions").add_argument(
+        "pair")
+    bridge_sub.add_parser("rebind", help="start a new generation of a frozen pair (10.4)").add_argument("pair")
+    pair_add = bridge_sub.add_parser("pair-add", help="make a pair from a JSON configuration file")
+    pair_add.add_argument("pair")
+    pair_add.add_argument("--config", required=True,
+                          help='JSON {"directions": ["hermes->holomem"], "stores": [{"label", "side", "role", "path", '
+                               '"endpoint"}]}')
     args = parser.parse_args(argv)
 
     if args.command not in ("hook", "mcp", "bridge"):  # those write bytes; the rest print notes in any language
@@ -87,10 +100,14 @@ def main(argv: list[str] | None = None) -> int:
         from .export import main as export_main
 
         return export_main(args)
-    if args.command == "bridge":
+    if args.command == "bridge" and args.bridge_command == "endpoint":
         from .bridge.endpoint import main as endpoint_main
 
         return endpoint_main(args.db)
+    if args.command == "bridge":
+        from .bridge.orchestrator import main as bridge_main
+
+        return bridge_main(args)
     if args.command == "embed":
         from .embed import main as embed_main
 
