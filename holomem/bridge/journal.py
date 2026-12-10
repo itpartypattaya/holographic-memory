@@ -27,7 +27,8 @@ _SCHEMA = (
     frozen        INTEGER NOT NULL DEFAULT 0,
     frozen_reason TEXT,                       -- a code of 8.7
     frozen_store  TEXT,                       -- the label of the store that froze it
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    move_after_days INTEGER                   -- 5, 13: days before an inbox fact's move question; null: the default
 )""",
     """CREATE TABLE IF NOT EXISTS stores (
     label    TEXT PRIMARY KEY,
@@ -126,6 +127,7 @@ _JSON = {"directions", "endpoint", "expect", "detail", "agreed_a_group", "agreed
 # columns a later phase added to `links`: a journal made before gets them on its next open (additive)
 _LINK_COLUMNS = {"peer_store": "TEXT", "peer_fact": "INTEGER", "peer_state": "TEXT", "promote": "TEXT",
                  "promote_expect": "TEXT", "promote_ops": "TEXT"}
+_PAIR_COLUMNS = {"move_after_days": "INTEGER"}  # phase F5
 
 
 def now() -> str:
@@ -172,6 +174,10 @@ class Journal:
             for column, kind in _LINK_COLUMNS.items():
                 if column not in have:
                     self._con.execute(f"ALTER TABLE links ADD COLUMN {column} {kind}")
+            have = {row[1] for row in self._con.execute("PRAGMA table_info(pair)")}
+            for column, kind in _PAIR_COLUMNS.items():
+                if column not in have:
+                    self._con.execute(f"ALTER TABLE pair ADD COLUMN {column} {kind}")
             _restrict(self.path)
         self._con.row_factory = sqlite3.Row
         self.readonly = readonly
@@ -200,11 +206,13 @@ class Journal:
 
     # -- the pair and its stores -------------------------------------------------------------------------------------
 
-    def create(self, name: str, generation: int, pair_key: str, directions: list[str], stores: list[dict]) -> None:
+    def create(self, name: str, generation: int, pair_key: str, directions: list[str], stores: list[dict], *,
+               move_after_days: int | None = None) -> None:
         with self._con:
             self._con.execute("BEGIN")
-            self._con.execute("INSERT INTO pair (name, generation, pair_key, directions, created_at) VALUES "
-                              "(?, ?, ?, ?, ?)", (name, generation, pair_key, json.dumps(directions), now()))
+            self._con.execute("INSERT INTO pair (name, generation, pair_key, directions, created_at, move_after_days) "
+                              "VALUES (?, ?, ?, ?, ?, ?)",
+                              (name, generation, pair_key, json.dumps(directions), now(), move_after_days))
             for store in stores:
                 self._con.execute("INSERT INTO stores (label, side, role, path, endpoint) VALUES (?, ?, ?, ?, ?)",
                                   (store["label"], store["side"], store["role"], store["path"],

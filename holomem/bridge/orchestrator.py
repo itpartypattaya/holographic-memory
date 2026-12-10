@@ -14,8 +14,8 @@ it, or into a `compare` lookup, and nowhere else — not the journal, not the re
 `--dry-run` is its own read-only path: no lock file, no `identify`, no `begin_run`, the journal opened `mode=ro`; it
 reads the stores through `export` and `lookup` only and prints the plan (T-DRY-01, T-PRIV-03).
 
-Promote (F4), the inbox's recall rules (F4), the owner's answers (F5) and `setup` / `check` (F7) are not here; links keep
-`origin_a`, `origin_b` and `peer` for them.
+The inbox's recall rules (F4), the owner's answers (F5, `approvals`) and `setup` / `check` (F7) are not here; links
+keep `origin_a`, `origin_b` and `peer` for them.
 """
 from __future__ import annotations
 
@@ -73,14 +73,15 @@ def inbox_path(name: str) -> Path:
     return pair_dir(name) / "inbox.db"
 
 
-def create_pair(name: str, stores: list[dict], directions: list[str]) -> Path:
+def create_pair(name: str, stores: list[dict], directions: list[str], *, move_after_days: int | None = None) -> Path:
     """A pair's journal with its configuration (9.1): *stores* `{"label", "side", "role", "path", "endpoint"}` —
     role `source`, `receiver` or `main` (holomem's main store, where the inbox's facts are moved on, 13); a holomem
     receiver is the pair's inbox, `inbox_path(name)`, and a path given for it must be that one; the main store's
     path defaults to holomem's configured store; endpoint None (holomem's own launcher with this interpreter, 6.2),
     `{"local": [argv...]}` or `{"ssh": {"host": ..., "command": [...], "client": [...]}}` —, *directions*
     `"<side>-><side>"`: per direction at least one source of the first side and exactly one receiver of the other.
-    A new pair key, generation 1. PairError when the configuration does not hold together or the pair exists."""
+    *move_after_days*: how many days after an inbox fact arrived the owner is asked to move it on (phase F5; None:
+    the default, 7). A new pair key, generation 1. PairError when the configuration does not hold together or the pair exists."""
     from .. import config
 
     path = journal_path(name)
@@ -117,11 +118,13 @@ def create_pair(name: str, stores: list[dict], directions: list[str]) -> Path:
     if len(mains) > 1 or any(s["side"] != "holomem" or not any(
             r["side"] == "holomem" and r["role"] == "receiver" for r in stores) for s in mains):
         raise PairError("bad_main")  # one main store, on the PC, beside the inbox (13)
+    if move_after_days is not None and (type(move_after_days) is not int or not 0 <= move_after_days <= 3650):
+        raise PairError("bad_move_after_days")
     if path.exists():
         raise PairError("pair_exists")
     rows = [{**s, "path": str(Path(s["path"]).expanduser().resolve())} for s in stores]
     with Journal(path, create=True) as journal:
-        journal.create(name, 1, secrets.token_hex(32), list(directions), rows)
+        journal.create(name, 1, secrets.token_hex(32), list(directions), rows, move_after_days=move_after_days)
     return path
 
 
@@ -1179,12 +1182,18 @@ class _Run:
 
 
 def main(args) -> int:
-    """`holomem bridge sync|status|rebind|pair-add`: kinds, addresses and codes on stdout, as UTF-8 bytes."""
+    """`holomem bridge sync|status|rebind|pair-add`: kinds, addresses and codes on stdout, as UTF-8 bytes; the owner's
+    `candidates|show|resolve` are `approvals.main` (phase F5)."""
+    if args.bridge_command in ("candidates", "show", "resolve"):
+        from .approvals import main as approvals_main
+
+        return approvals_main(args)
     out = sys.stdout.buffer
     try:
         if args.bridge_command == "pair-add":
             config = json.loads(Path(args.config).read_text(encoding="utf-8"))
-            create_pair(args.pair, config.get("stores") or [], config.get("directions") or [])
+            create_pair(args.pair, config.get("stores") or [], config.get("directions") or [],
+                        move_after_days=config.get("move_after_days"))
             out.write(f"pair {args.pair}: made\n".encode("utf-8"))
             return 0
         orch = Orchestrator(args.pair)

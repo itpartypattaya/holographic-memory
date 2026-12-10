@@ -198,6 +198,16 @@ What it is built to do, by the specification:
 Done so far: the store side (store identity, receipts, `add`, `link`, `lookup`) in both plugins (holographic 0.48.0)
 and the `ssh`/UTF-8 transport here; two known limits of the transport are in section 6.4 of the specification.
 
+The person's answers on this computer (phase F5) are local commands, for the review of
+[agent-dreaming](https://github.com/itpartypattaya/agent-dreaming): `holomem bridge candidates <pair> [--json]` counts
+the facts waiting for a decision (no text: addresses and fingerprints only), `holomem bridge show <pair> [--purpose
+send|move]` prints the next batch — at most 10 facts of one topic — with their texts, and `holomem bridge resolve
+<pair> <batch> all | all_but N… | none | never entity NAME | never category` records the answer. *send*: which facts
+of this memory may go to the Hermes agent; *move*: which facts it sent may move from the inbox into this memory,
+asked no earlier than `move_after_days` (7 by default, a setting of the pair) after they arrived. Approving is not
+confirming that a fact is true. Who receives a text at showing: the model provider of the agent that runs the review,
+and that session's history.
+
 ## Examples
 
 - "Remember that Masha's bike is a blue Vespa and she rides it to the beach." — stored with `memory_add`, `Masha` as

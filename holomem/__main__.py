@@ -11,6 +11,8 @@
     holomem bridge endpoint --db PATH                                   (fact bridge: one request on stdin, bytes)
     holomem bridge sync PAIR [--dry-run] | status PAIR | rebind PAIR      (fact bridge: the orchestrator)
     holomem bridge pair-add PAIR --config FILE                          (fact bridge: a pair from JSON)
+    holomem bridge candidates PAIR [--json] | show PAIR [--purpose send|move] | resolve PAIR BATCH ANSWER...
+                                                                        (fact bridge: the owner's answers, local)
 """
 from __future__ import annotations
 
@@ -71,7 +73,20 @@ def main(argv: list[str] | None = None) -> int:
     pair_add.add_argument("pair")
     pair_add.add_argument("--config", required=True,
                           help='JSON {"directions": ["hermes->holomem"], "stores": [{"label", "side", "role", "path", '
-                               '"endpoint"}]}')
+                               '"endpoint"}], "move_after_days": 7}')
+    cand = bridge_sub.add_parser("candidates", help="how many facts wait for the owner's decision (no text)")
+    cand.add_argument("pair")
+    cand.add_argument("--json", action="store_true", help="counts, and the batches as addresses and fingerprints")
+    show = bridge_sub.add_parser("show", help="the next batch for the owner: its texts, on stdout (records it)")
+    show.add_argument("pair")
+    show.add_argument("--purpose", choices=["send", "move"], default="send",
+                      help="send: facts that may go to the other side; move: inbox facts that may move on into the "
+                           "main store")
+    res = bridge_sub.add_parser("resolve", help="the owner's answer to a batch show printed")
+    res.add_argument("pair")
+    res.add_argument("batch_id")
+    res.add_argument("answer", nargs="+",
+                     help="all | all_but N [N ...] | none | never entity [NAME] | never category")
     args = parser.parse_args(argv)
 
     if args.command not in ("hook", "mcp", "bridge"):  # those write bytes; the rest print notes in any language
