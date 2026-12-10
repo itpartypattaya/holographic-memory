@@ -97,7 +97,7 @@ def add_op(rcv, content: str, *, src: str = SRC_A, fact: int = 12, version: int 
 
     rev = revision(content, **fields)
     fp = fingerprint(bytes(16), rev, [])  # any key: the source's fingerprint is only carried, never compared here
-    oid = op_id(PAIR_KEY, rcv.generation, src, rcv.dst_base, fact, version, fp, "add", None)
+    oid = op_id(PAIR_KEY, rcv.generation, rcv.epoch, src, rcv.dst_base, fact, version, fp, "add", None)
     return {"op_id": oid, "kind": "add", "src": f"{src}:{fact}@{version}", "src_fingerprint": fp, "revision": rev}
 
 
@@ -107,7 +107,7 @@ def link_op(rcv, content: str, target: int, expect: dict, **fields) -> dict:
     rev = revision(content, **fields)
     fp = fingerprint(bytes(16), rev, [])
     expected = f"{rcv.dst_base}:{target}@{expect['version_id']}|{expect['fingerprint']}"
-    return {"op_id": op_id(PAIR_KEY, rcv.generation, SRC_A, rcv.dst_base, 12, 12, fp, "link", expected),
+    return {"op_id": op_id(PAIR_KEY, rcv.generation, rcv.epoch, SRC_A, rcv.dst_base, 12, 12, fp, "link", expected),
             "kind": "link", "src": f"{SRC_A}:12@12", "src_fingerprint": fp, "revision": rev, "target": target,
             "expect": expect}
 
@@ -588,7 +588,7 @@ def test_t_rcp_04_the_same_fact_and_version_from_two_sources_are_two_operations(
     one = add_op(rcv, TEXT, src=SRC_A)
     two = add_op(rcv, TEXT_2, src=SRC_B)
     two["src_fingerprint"] = one["src_fingerprint"]  # only the source store differs
-    two["op_id"] = op_id(PAIR_KEY, 1, SRC_B, rcv.dst_base, 12, 12, one["src_fingerprint"], "add", None)
+    two["op_id"] = op_id(PAIR_KEY, 1, rcv.epoch, SRC_B, rcv.dst_base, 12, 12, one["src_fingerprint"], "add", None)
     assert one["op_id"] != two["op_id"]
     assert rcv.apply(one)["result"] == "added" and rcv.apply(two)["result"] == "added"
     receipts = rows(tools.store, "SELECT src_base, src_fact_id, src_version_id, op_id FROM bridge_receipts "

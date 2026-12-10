@@ -130,10 +130,11 @@ def _keyed(pair_key: bytes, items: list) -> str:
     return "op1:" + hmac.new(pair_key, ser(items), hashlib.sha256).hexdigest()
 
 
-def op_id(pair_key: bytes, generation: int, src_base: str, dst_base: str, src_fact_id: int, src_version_id: int,
-          src_fingerprint: str, kind: str, expected_target: str | None) -> str:
-    """expected_target: None for add and promote_add; "<dst_base>:<target>@<version_id>|<fingerprint or digest>"."""
-    return _keyed(pair_key, ["bridge-op/1", generation, src_base, dst_base, src_fact_id, src_version_id,
+def op_id(pair_key: bytes, generation: int, epoch: int, src_base: str, dst_base: str, src_fact_id: int,
+          src_version_id: int, src_fingerprint: str, kind: str, expected_target: str | None) -> str:
+    """*epoch*: the header epoch of the run (8.5, revision 3: one transition in two runs gets two ids);
+    expected_target: None for add and promote_add; "<dst_base>:<target>@<version_id>|<fingerprint or digest>"."""
+    return _keyed(pair_key, ["bridge-op/2", generation, epoch, src_base, dst_base, src_fact_id, src_version_id,
                              src_fingerprint, kind, expected_target])
 
 
