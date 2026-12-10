@@ -179,6 +179,25 @@ on 31 October 2026:
 | Grok in the browser, X or a messenger | no: a hosted chat reaches only remote MCP servers on the public internet, and holomem is local | no |
 | Other agents with a stdio MCP client (Gemini CLI, Cursor, dot, …) | yes | not supported |
 
+### A Hermes agent's memory: the fact bridge (in progress)
+
+From 0.14.0 the package carries the first pieces of `bridge/1` ([`docs/bridge.md`](docs/bridge.md)), a protocol for
+passing chosen facts between this memory and the memory of a [Hermes](https://github.com/NousResearch/hermes-agent)
+agent that runs [hermes-plugin-holographic](https://github.com/itpartypattaya/hermes-plugin-holographic), on this
+computer or over `ssh`. **Nothing is wired to a command or a tool yet**: no fact leaves the store and none arrives.
+
+What it is built to do, by the specification:
+
+- a fact goes across only after a person approves it, one batch or a standing rule at a time;
+- a change of a passed fact reaches its copy, and so does *forget*, whichever side it is made on;
+- facts that come from Hermes wait in an inbox of their own until a person moves them into the main store;
+- facts that reach Hermes go to a store of their own, shown to their owner in private chats only, with search by
+  meaning and external rescoring off for them;
+- every operation leaves a receipt that holds no fact text, so a repeated or interrupted run writes nothing twice.
+
+Done so far: the store side (store identity, receipts, `add`, `link`, `lookup`) in both plugins (holographic 0.48.0)
+and the `ssh`/UTF-8 transport here; two known limits of the transport are in section 6.4 of the specification.
+
 ## Examples
 
 - "Remember that Masha's bike is a blue Vespa and she rides it to the beach." — stored with `memory_add`, `Masha` as
