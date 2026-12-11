@@ -209,9 +209,14 @@ not saying the fact is true. The full rules are in [`docs/bridge.md`](docs/bridg
    `ssh` it starts opens none either.
 4. The decisions are asked by the nightly dream of [agent-dreaming](https://github.com/itpartypattaya/agent-dreaming)
    (its fact bridge question, «мост»), or directly: `holomem bridge candidates <pair>` counts what waits,
-   `holomem bridge show <pair> [--purpose move]` shows the next batch — at most 10 facts of one topic — and
-   `holomem bridge resolve <pair> <batch> all | all_but 2 5 | none | never entity NAME | never category` records the
-   answer. *send*: which facts of this memory may go to Hermes; *move*: which facts Hermes sent may move from the
+   `holomem bridge show <pair> [--purpose move]` shows every waiting fact at once (up to 50, each with its topic),
+   `holomem bridge exclude <pair> <batch> N…` is the agent keeping technical and unimportant ones back on its own
+   (it never sends anything, says how many it kept back, and never keeps back a fact already sent;
+   `holomem bridge undo <pair> <batch> [N…]` takes back those numbers, or all of the batch's), and
+   `holomem bridge resolve <pair> <batch> all | all_but 2 5 | none | never entity NAME | never category [NAME]`
+   records your one answer for the rest. `undo` after the answer takes back your own exclusions of the batch too;
+   those facts are asked again later. A fact that came over the bridge is never offered back to the side it came
+   from. *send*: which facts of this memory may go to Hermes; *move*: which facts Hermes sent may move from the
    bridge's inbox into this memory. A fact from Hermes waits in the inbox (no recall reads it) and is asked about no
    earlier than 7 days after it arrived (`move_after_days` in the pair's file).
 5. `holomem bridge status <pair>` says what the last runs left (questions, forgets waiting); `holomem bridge check

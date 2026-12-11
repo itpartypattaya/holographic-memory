@@ -29,10 +29,12 @@ instead of guessing what was stored; the plugin needs `uv` on PATH.
   `memory_reason {entities}` for facts that involve all of them.
 - **"Forget it":** `memory_forget {fact_id}`; it deletes the fact with its history.
 - **Fact bridge with a Hermes agent** (only when the person set a pair up; these are commands, not tools): what
-  waits for their decision — `holomem bridge candidates <pair>`; the next batch — `holomem bridge show <pair>
-  [--purpose move]` (tell them once that the texts now enter this session; show every text whole with its number);
-  their own answer, never yours — `holomem bridge resolve <pair> <batch_id> all | all_but N… | none | never entity
-  NAME | never category`. How the pair stands: `holomem bridge check <pair>`; to set one up: `holomem bridge setup`.
+  waits for their decision — `holomem bridge candidates <pair>`; every waiting fact at once — `holomem bridge show
+  <pair> [--purpose move]` (tell them once that the texts now enter this session); keep technical and unimportant
+  ones back yourself — `holomem bridge exclude <pair> <batch_id> N…` (never sends; say how many and of what kind;
+  `already_sent` ones stay theirs); show the rest whole with their numbers and ask once; they want one back —
+  `holomem bridge undo <pair> <batch_id> N`; their own answer, never yours — `holomem bridge resolve <pair> <batch_id> all | all_but N… |
+  none | never entity NAME | never category [NAME]`. How the pair stands: `holomem bridge check <pair>`; to set one up: `holomem bridge setup`.
 - **After using a recalled fact:** `memory_feedback {fact_id, action: helpful | unhelpful | confirmed}`.
 - **An answer built on recalled facts was corrected or rejected** (only when the block ends with `Memory attempt:
   <id>`): `memory_experience {action: outcome, attempt_id, event_id: a new one, outcome: corrected | dead_end, reason,

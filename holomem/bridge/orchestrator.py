@@ -632,10 +632,14 @@ class Orchestrator:
                 report.lines.append(f"frozen: {pair['frozen_reason']} ({pair['frozen_store']})")
             seen = self._observe(journal, stores, bases, pair["generation"])
             for label, code in seen.unreadable.items():
-                report.lines.append(f"store {label}: {code}")
+                if not (code == "wrong_store" and bases[label] is None):  # said once, below
+                    report.lines.append(f"store {label}: {code}")
             for label, store in stores.items():
                 head = self._header(store, bases[label], pair["generation"])
                 if isinstance(head, str):
+                    if head == "wrong_store" and bases[label] is None:  # a store another pair identified: the main
+                        # store of `<pair>-in` is the source of `<pair>-out` ("both", 3.1); the first run binds it
+                        head = "not identified by this pair yet (the store has an identity already; the first run binds it)"
                     report.lines.append(f"store {label}: {head}")
                     continue
                 marks = []
@@ -1347,8 +1351,8 @@ class _Run:
 
 def main(args) -> int:
     """`holomem bridge sync|status|rebind|pair-add`: kinds, addresses and codes on stdout, as UTF-8 bytes; the owner's
-    `candidates|show|resolve` are `approvals.main` (phase F5)."""
-    if args.bridge_command in ("candidates", "show", "resolve"):
+    `candidates|show|exclude|undo|resolve` are `approvals.main` (phase F5)."""
+    if args.bridge_command in ("candidates", "show", "exclude", "undo", "resolve"):
         from .approvals import main as approvals_main
 
         return approvals_main(args)
