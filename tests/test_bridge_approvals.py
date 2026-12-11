@@ -195,18 +195,20 @@ def test_without_a_pair_nothing_is_read_or_written(home):
 # -- show ------------------------------------------------------------------------------------------------------------
 
 def test_the_first_batch_tells_where_the_text_goes_and_later_ones_do_not(pc):
+    # revision 5 (Anton, 12.12.2026): one batch of every waiting fact, each with its topic — no longer one topic a batch
     pc.add(ALPHA[0], names=[NAME_ONE])
     pc.add(ALPHA[1], names=[NAME_ONE])
     pc.add(BETA[0], category="work")
     first = pc.show()
     assert "notice" in first and "history of this session" in first["notice"]
-    assert first["topic"] == {"kind": "entity", "name": NAME_ONE}
-    assert [(f["n"], f["text"]) for f in first["facts"]] == [(1, ALPHA[0]), (2, ALPHA[1])]
-    assert first["waiting_after"] == 1
-    pc.resolve(first["batch_id"], "all")
+    assert [(f["n"], f["text"], f["topic"]) for f in first["facts"]] == [
+        (1, ALPHA[0], {"kind": "entity", "name": NAME_ONE}), (2, ALPHA[1], {"kind": "entity", "name": NAME_ONE}),
+        (3, BETA[0], {"kind": "category", "name": "work"})]
+    assert first["waiting_after"] == 0
+    pc.resolve(first["batch_id"], "all_but", but=[3])
+    pc.add(BETA[1], category="work")
     second = pc.show()
-    assert "notice" not in second and [f["text"] for f in second["facts"]] == [BETA[0]]
-    assert second["topic"] == {"kind": "category", "name": "work"}
+    assert "notice" not in second and [f["text"] for f in second["facts"]] == [BETA[1]]
 
 
 def test_t_apr_09_a_fact_forgotten_while_its_batch_waits_is_dropped_when_shown(pc, monkeypatch):

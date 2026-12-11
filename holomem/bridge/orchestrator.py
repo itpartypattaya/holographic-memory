@@ -1347,8 +1347,8 @@ class _Run:
 
 def main(args) -> int:
     """`holomem bridge sync|status|rebind|pair-add`: kinds, addresses and codes on stdout, as UTF-8 bytes; the owner's
-    `candidates|show|resolve` are `approvals.main` (phase F5)."""
-    if args.bridge_command in ("candidates", "show", "resolve"):
+    `candidates|show|exclude|undo|resolve` are `approvals.main` (phase F5)."""
+    if args.bridge_command in ("candidates", "show", "exclude", "undo", "resolve"):
         from .approvals import main as approvals_main
 
         return approvals_main(args)

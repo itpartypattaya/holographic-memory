@@ -103,11 +103,18 @@ def main(argv: list[str] | None = None) -> int:
     setup.add_argument("--host", help="layout 2: the ssh host (an alias of ~/.ssh/config)")
     bridge_sub.add_parser("check", help="a pair as it stands: stores, roles, versions, epochs, links, rules "
                                         "(read-only, no fact text)").add_argument("pair")
+    exc = bridge_sub.add_parser("exclude", help="the agent keeps facts of a shown batch back on its own (never sends)")
+    exc.add_argument("pair")
+    exc.add_argument("batch_id")
+    exc.add_argument("numbers", nargs="+", type=int, help="the numbers n of the facts kept back")
+    undo = bridge_sub.add_parser("undo", help="take back what a batch kept back: its exclusions and its never-rule")
+    undo.add_argument("pair")
+    undo.add_argument("batch_id")
     res = bridge_sub.add_parser("resolve", help="the owner's answer to a batch show printed")
     res.add_argument("pair")
     res.add_argument("batch_id")
     res.add_argument("answer", nargs="+",
-                     help="all | all_but N [N ...] | none | never entity [NAME] | never category")
+                     help="all | all_but N [N ...] | none | never entity [NAME] | never category [NAME]")
     args = parser.parse_args(argv)
 
     for name in ("stdout", "stderr"):  # pythonw (a scheduled run) has neither: what is written goes nowhere
