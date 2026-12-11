@@ -229,6 +229,7 @@ def test_t_apr_09_a_fact_forgotten_while_its_batch_waits_is_dropped_when_shown(p
     monkeypatch.setattr(approvals, "_scan_store", forgotten_meanwhile)
     shown = pc.show()
     assert [f["text"] for f in shown["facts"]] == [ALPHA[1]] and shown["dropped"] == 1
+    assert shown["waiting_after"] == 0, "the dropped one does not wait any more"
     (batch,) = pc.rows("SELECT items FROM bridge_batches")
     assert [int(i[1].split(":")[1]) for i in json.loads(batch["items"])] == [two]
     assert_absent(json.dumps(batch).encode("utf-8"), ALL_TEXTS)

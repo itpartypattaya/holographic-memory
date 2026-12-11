@@ -145,6 +145,39 @@ def test_undo_after_the_answer_lets_the_kept_facts_wait_again(pc):
     assert [f["text"] for f in again["facts"]] == ALPHA[:3]
 
 
+def test_the_agent_cannot_keep_back_a_fact_the_pair_already_sent(pc):
+    # Fable review 12.12: an exclusion is of the whole fact — on a fact already sent it would freeze the other side's
+    # copy at its old revision (no change, no end ever goes) without the owner's word
+    one = pc.add(TEXT_A, names=[NAME_ONE])
+    pc.add(TEXT_C, names=[NAME_ONE])
+    first = pc.show()
+    pc.resolve(first["batch_id"], "all_but", but=[2])
+    assert pc.sync().results.get("added") == 1
+    pc.store(lambda s: s.change_fact(one, ALPHA[0]))  # the owner edits the sent fact: a new revision waits
+    again = pc.show()
+    assert [f["text"] for f in again["facts"]] == [ALPHA[0]]
+    kept = _exclude(again["batch_id"], 1)
+    assert (kept["already_sent"], kept["excluded"], kept["left"]) == ([1], [], [1])
+    assert [r["decided_by"] for r in pc.approvals() if r["decision"] == "exclude"] == ["local"], "only the owner's"
+    pc.resolve(again["batch_id"], "all")
+    assert pc.sync().code == "ok" and _received(pc) == [ALPHA[0]], "the change reaches the other side"
+
+
+def test_undo_with_numbers_takes_back_only_those(pc):
+    from holomem.bridge import approvals
+    from holomem.bridge.approvals import Refusal
+
+    for t in ALPHA[:4]:
+        pc.add(t, names=[NAME_ONE])
+    shown = pc.show()
+    _exclude(shown["batch_id"], 1, 2, 3)
+    with pytest.raises(Refusal):
+        approvals.undo(PAIR, shown["batch_id"], [9])
+    assert approvals.undo(PAIR, shown["batch_id"], [2])["excluded_lifted"] == 1
+    done = pc.resolve(shown["batch_id"], "all")
+    assert (done["approved"], done["already_decided"]) == ([2, 4], [1, 3]), "the others stay kept back"
+
+
 def test_never_such_in_a_mixed_batch_names_the_topic(pc):
     from holomem.bridge.approvals import Refusal
 
@@ -172,7 +205,7 @@ def test_exclude_and_undo_from_the_command_line(pc):
     code, out, _ = cli("undo", PAIR, shown["batch_id"])
     assert code == 0 and json.loads(out)["excluded_lifted"] == 1
     assert cli("exclude", PAIR, shown["batch_id"], "7")[:2] == (2, b"pair p1: bad_request\n")
-    code, out, _ = cli("resolve", PAIR, shown["batch_id"], "never", "category", "general")
+    code, out, _ = cli("resolve", PAIR, shown["batch_id"], "never", "Category", "general")
     assert code == 0 and json.loads(out)["rule"]["value"] == "general"
 
 

@@ -107,9 +107,11 @@ def main(argv: list[str] | None = None) -> int:
     exc.add_argument("pair")
     exc.add_argument("batch_id")
     exc.add_argument("numbers", nargs="+", type=int, help="the numbers n of the facts kept back")
-    undo = bridge_sub.add_parser("undo", help="take back what a batch kept back: its exclusions and its never-rule")
+    undo = bridge_sub.add_parser("undo", help="take back what a batch kept back: the exclusions of the numbers given, "
+                                              "or all of them and its never-rule")
     undo.add_argument("pair")
     undo.add_argument("batch_id")
+    undo.add_argument("numbers", nargs="*", type=int, help="the numbers n of the facts to take back (default: all)")
     res = bridge_sub.add_parser("resolve", help="the owner's answer to a batch show printed")
     res.add_argument("pair")
     res.add_argument("batch_id")

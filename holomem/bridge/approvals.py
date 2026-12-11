@@ -123,14 +123,15 @@ def _arrived(store, pair: str, fact_id: int) -> str | None:
     return rows[0][0] if rows else None
 
 
-def _came_over_a_bridge(store) -> set[int]:
+def _came_over_a_bridge(store, base: str | None) -> set[int]:
     """The facts of this store a bridge wrote or bound here — its `add` (a promote's first step too) or `link` receipt
     of any pair. A source offers none of them to send (5.2): they are the other side's own facts, and with two pairs
     (`<pair>-in` moving into the main store, `<pair>-out` sending from it) they would go back where they came from."""
-    if not bs._table_ready(store, "bridge_receipts"):
+    if not base or not bs._table_ready(store, "bridge_receipts"):
         return set()
     return {int(r[0]) for r in store.read("SELECT DISTINCT target_fact_id FROM bridge_receipts WHERE result IN "
-                                         "('added', 'linked') AND target_fact_id IS NOT NULL")}
+                                         "('added', 'linked') AND target_fact_id IS NOT NULL AND dst_base = ?",
+                                         (base,))}  # this store's own receipts: not ones a restored copy carried in
 
 
 def _waiting(store, pair: dict, row: dict, purpose: str, now: datetime | None) -> tuple[list[tuple], int]:
@@ -148,7 +149,7 @@ def _waiting(store, pair: dict, row: dict, purpose: str, now: datetime | None) -
         now = now or datetime.now(timezone.utc)
         until = (now.astimezone(timezone.utc) - timedelta(days=pair["move_after_days"])).strftime(_TS)
     waiting, held = [], 0
-    arrived_here = _came_over_a_bridge(store) if purpose == "send" else set()
+    arrived_here = _came_over_a_bridge(store, bs._meta(store, bs.STORE_ID_KEY)) if purpose == "send" else set()
     for fact_id in _fact_ids(store, pair, row, purpose):
         if fact_id in arrived_here:  # the other side's own fact, moved or linked here by a pair: never sent back
             continue
@@ -296,7 +297,7 @@ def show(name: str, purpose: str = "send", *, now: datetime | None = None) -> di
             answer = {"pair": name, "purpose": purpose, "store": row["label"], "batch_id": done["batch_id"],
                       "facts": [{"n": s["n"], "text": s["rev"]["content"], "category": s["rev"]["category"],
                                  "topic": _named(topic[s["address"]], s)} for s in done["shown"]],
-                      "waiting_after": max(pending - len(done["shown"]), 0), "dropped": done["dropped"],
+                      "waiting_after": max(pending - len(done["shown"]) - done["dropped"], 0), "dropped": done["dropped"],
                       "keep_back_with": f"holomem bridge exclude {name} {done['batch_id']} N [N ...]",
                       "answer_with": f"holomem bridge resolve {name} {done['batch_id']} all | all_but N [N ...] "
                                      "| none | never entity [NAME] | never category [NAME]"}
@@ -428,7 +429,9 @@ def exclude(name: str, batch_id: str, numbers) -> dict:
     duplicate ones are never put to the owner. Only `exclude` decisions (`decided_by` agent) — nothing is ever sent or
     moved this way, so no owner's word is needed; the batch stays open for the owner's one answer about the rest. An
     item changed or gone since showing is left undecided. Answers ordinals: `excluded`, `changed_since_approval`,
-    `gone`, and `left` — the ones the owner still decides. Refusal `bad_request` for no numbers or numbers the batch
+    `gone`, `already_sent` — a fact this pair already sent or moved (an approval of an earlier revision): an exclusion
+    is of the whole fact and would freeze the other side's copy at its old revision without the owner's word, so the
+    agent leaves it to the owner (5.1) —, and `left` — the ones the owner still decides. Refusal `bad_request` for no numbers or numbers the batch
     does not have; `unknown_batch` / `resolved` / `expired` for a batch that is not open."""
     numbers = {int(n) for n in numbers}
     pair = _pair(name)
@@ -443,13 +446,16 @@ def exclude(name: str, batch_id: str, numbers) -> dict:
             if not numbers or not numbers <= {int(i[0]) for i in items}:
                 raise Refusal("bad_request")
             base, key = bs._meta(store, bs.STORE_ID_KEY), bs._key(store)
-            done: dict = {"excluded": [], "changed_since_approval": [], "gone": []}
+            done: dict = {"excluded": [], "changed_since_approval": [], "gone": [], "already_sent": []}
+            approved = bs._decisions(store, name)
             for ordinal, address, fp in items:
                 if int(ordinal) not in numbers:
                     continue
                 fact_id = _fact_of(address, base)
                 now = None if fact_id is None else _now_of(store, fact_id, key)
-                if now is None:
+                if fact_id is not None and approved.get(fact_id, {}).get(APPROVAL[purpose]):
+                    done["already_sent"].append(ordinal)
+                elif now is None:
                     done["gone"].append(ordinal)
                 elif now[2] != fp:
                     done["changed_since_approval"].append(ordinal)
@@ -463,23 +469,40 @@ def exclude(name: str, batch_id: str, numbers) -> dict:
     return {"pair": name, "batch_id": str(batch_id), "purpose": purpose, **done}
 
 
-def undo(name: str, batch_id: str) -> dict:
-    """The owner takes back what was kept back in a batch (5.2: a decision may be withdrawn): its `exclude` decisions
-    — the agent's and the owner's — and the rule its "never such" added go, in one transaction. In a batch still open
-    those facts are the owner's to answer now; after it was answered they wait again and come back in a later batch.
-    Its `send` / `move` approvals stay (withdrawing one is not this command's). Answers counts."""
+def undo(name: str, batch_id: str, numbers=()) -> dict:
+    """The owner takes back what was kept back in a batch (5.2: a decision may be withdrawn): with *numbers*, the
+    `exclude` decisions of those items only; without, all of the batch's — the agent's and the owner's — and the rule
+    its "never such" added, in one transaction. In a batch still open those facts are the owner's to answer now;
+    after it was answered they wait again and come back in a later batch. Its `send` / `move` approvals stay
+    (withdrawing one is not this command's). Answers counts; Refusal `bad_request` for numbers the batch does not
+    have."""
     pair = _pair(name)
     held = _holding(pair, str(batch_id))
     if held is None:
         raise Refusal("unknown_batch")
     row, found = held
     store = endpoint._writer(Path(row["path"]), found["hrr_dim"], quarantine=found["role"] == bs.ROLE_RECEIVER)
+    numbers = {int(n) for n in numbers}
     try:
         with store._lock, store._tx():
-            kept = store._write("DELETE FROM bridge_approvals WHERE pair = ? AND batch_id = ? AND decision = 'exclude'",
-                                (name, str(batch_id))).rowcount
-            rules = store._write("DELETE FROM bridge_rules WHERE pair = ? AND from_batch = ?",
-                                 (name, str(batch_id))).rowcount
+            if not numbers:
+                kept = store._write("DELETE FROM bridge_approvals WHERE pair = ? AND batch_id = ? AND decision = "
+                                    "'exclude'", (name, str(batch_id))).rowcount
+                rules = store._write("DELETE FROM bridge_rules WHERE pair = ? AND from_batch = ?",
+                                     (name, str(batch_id))).rowcount
+            else:
+                got = store._one("SELECT items FROM bridge_batches WHERE batch_id = ? AND pair = ?",
+                                 (str(batch_id), name))
+                items = json.loads(got["items"]) if got else []
+                if not numbers <= {int(i[0]) for i in items}:
+                    raise Refusal("bad_request")
+                base, kept, rules = bs._meta(store, bs.STORE_ID_KEY), 0, 0
+                for ordinal, address, fp in items:
+                    fact_id = _fact_of(address, base)
+                    if int(ordinal) in numbers and fact_id is not None:
+                        kept += store._write("DELETE FROM bridge_approvals WHERE pair = ? AND batch_id = ? AND "
+                                             "decision = 'exclude' AND fact_id = ? AND fingerprint = ?",
+                                             (name, str(batch_id), fact_id, fp)).rowcount
     finally:
         store.close()
     return {"pair": name, "batch_id": str(batch_id), "excluded_lifted": kept, "rules_lifted": rules}
@@ -493,9 +516,10 @@ def _parse_answer(words: list[str]) -> dict:
             raise Refusal("bad_request")
         return {"answer": head, "but": [int(w) for w in rest]}
     if head == "never":
-        if not rest or rest[0] not in ("entity", "category"):
+        kind = rest[0].lower() if rest else None
+        if kind not in ("entity", "category"):
             raise Refusal("bad_request")
-        return {"answer": head, "never": rest[0], "value": " ".join(rest[1:]) or None}
+        return {"answer": head, "never": kind, "value": " ".join(rest[1:]) or None}
     if head not in ANSWERS or rest:
         raise Refusal("bad_request")
     return {"answer": head}
@@ -519,7 +543,7 @@ def main(args) -> int:
         elif args.bridge_command == "exclude":
             text = json.dumps(exclude(args.pair, args.batch_id, args.numbers), ensure_ascii=False) + "\n"
         elif args.bridge_command == "undo":
-            text = json.dumps(undo(args.pair, args.batch_id), ensure_ascii=False) + "\n"
+            text = json.dumps(undo(args.pair, args.batch_id, args.numbers), ensure_ascii=False) + "\n"
         else:
             text = json.dumps(resolve(args.pair, args.batch_id, **_parse_answer(args.answer)), ensure_ascii=False) + "\n"
     except (PairError, Refusal) as refused:
