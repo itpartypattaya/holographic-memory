@@ -195,6 +195,10 @@ def test_a_fact_moved_in_from_the_agent_is_never_offered_to_send_back(home):  # 
                            {"label": "received", "side": "hermes", "role": "receiver", "path": str(out),
                             "endpoint": {"local": [sys.executable, "-m", "holomem", "bridge", "endpoint", "--db",
                                                    str(out)]}}], ["holomem->hermes"])
+    from holomem.bridge.orchestrator import Orchestrator
+
+    text = Orchestrator("p1-out", call=w.call).dry_run().text()  # the setup's step 4 on the second pair of "both"
+    assert "wrong_store" not in text and text.count("store global: not identified by this pair yet") == 1, text
     offered = approvals.show("p1-out", "send")
     assert [f["text"] for f in offered["facts"]] == [TEXT_K]
     assert approvals.candidates("p1-out")["send"]["pending"] == 1, "only the PC's own fact waits"

@@ -632,10 +632,14 @@ class Orchestrator:
                 report.lines.append(f"frozen: {pair['frozen_reason']} ({pair['frozen_store']})")
             seen = self._observe(journal, stores, bases, pair["generation"])
             for label, code in seen.unreadable.items():
-                report.lines.append(f"store {label}: {code}")
+                if not (code == "wrong_store" and bases[label] is None):  # said once, below
+                    report.lines.append(f"store {label}: {code}")
             for label, store in stores.items():
                 head = self._header(store, bases[label], pair["generation"])
                 if isinstance(head, str):
+                    if head == "wrong_store" and bases[label] is None:  # a store another pair identified: the main
+                        # store of `<pair>-in` is the source of `<pair>-out` ("both", 3.1); the first run binds it
+                        head = "not identified by this pair yet (the store has an identity already; the first run binds it)"
                     report.lines.append(f"store {label}: {head}")
                     continue
                 marks = []
