@@ -241,10 +241,10 @@ not saying the fact is true. The full rules are in [`docs/bridge.md`](docs/bridg
   files (journal, receipts, approvals) hold ids, codes and keyed hashes, never a fact's text.
 
 **Limits of this version**: only the latest state between two runs travels; facts with the same text that were never
-linked are not matched; facts that came from your computer never reach a store Hermes shares with others and are
-never read in a group; nothing is judged relevant without your answer; on Windows a launcher that exits before its
-child, and an endpoint that never reads its input, are outside the transport's timeout handling (`docs/bridge.md`
-6.4, 17).
+linked are not matched; facts that came from your computer never reach a store Hermes shares with others and are never
+read in a group; the agent may keep facts back on its own, but nothing is sent or moved without your answer; on Windows
+a launcher that exits before its child, and an endpoint that never reads its input, are outside the transport's timeout
+handling (`docs/bridge.md` 6.4, 17).
 
 `holomem status` mentions the bridge once to a new user; `bridge_hint = false` in `config.toml` keeps that line away.
 
