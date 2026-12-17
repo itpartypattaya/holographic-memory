@@ -27,5 +27,5 @@ HANDOFF.md обновлять в каждой сессии, в той же се�
   `uv run --locked`. Релиз: версия в `pyproject.toml`, `holomem/__init__.py`, `.claude-plugin/plugin.json`, затем
   `uv lock` — без него `--locked` откажет у всех пользователей плагина (держат `tests/test_claude_plugin.py` и
   `uv lock --check` в CI).
-- Тесты: `uv run --no-project --python 3.12 --with pytest --with numpy --with snowballstemmer python -m pytest -q
-  --basetemp=<scratchpad> --override-ini=tmp_path_retention_policy=failed`.
+- Тесты: `uv run --no-project --python 3.12 --with pytest --with pytest-xdist --with numpy --with snowballstemmer python -m
+  pytest -q -n 3 --basetemp=<scratchpad> --override-ini=tmp_path_retention_policy=failed`.

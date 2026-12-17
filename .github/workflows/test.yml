@@ -3,27 +3,80 @@ on:
   push:
     branches: [main]
   pull_request:
+
+# A new push to a pull request ends the run of the commit before it; every commit of main keeps its own run.
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # A pull request that touches only the README, the privacy note and diagram/ does not run the suite: of the tests, only
+  # those of the `files` job read them. Not docs/: tests/test_bridge_*.py read docs/bridge.md. Any other file, a push to
+  # main or a failure here runs everything. A test that starts reading one of these paths takes it out of this list.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # the merge commit of a pull request and its parents
+      - id: files
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)  # a file moved into diagram/ counts by its old path too
+            echo "$files"
+            if [ -n "$files" ] && ! grep -qvE '^(README\.md$|PRIVACY\.md$|diagram/)' <<< "$files"; then
+              code=false
+            fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
   test:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.12"]
+        part: [1, 2]
+        exclude:  # Windows takes three times as long as Linux: two machines, every second test file each,
+                  # the largest first (a large file is mostly a slow one)
+          - {os: ubuntu-latest, part: 2}
     runs-on: ${{ matrix.os }}
+    # a hung test stops here, not at GitHub's default of 6 hours
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
-      # the dependencies as uv.lock holds them, pytest from the lock's test group
-      - run: uv run --locked --group test python -m pytest -q tests  # holomem's tests and tests/engine
+      # the dependencies as uv.lock holds them, pytest from the lock's test group; on every core; the slowest tests, so a
+      # slowdown shows in the log
+      - name: holomem's tests and tests/engine
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ matrix.os == 'windows-latest' && 2 || 1 }}
+        run: |
+          files=$(find tests -name 'test_*.py' -printf '%s %p\n' | LC_ALL=C sort -k1,1nr -k2 \
+            | awk -v part="$PART" -v parts="$PARTS" 'NR % parts == part % parts {print $2}')
+          uv run --locked --group test python -m pytest -q -n auto --durations=25 $files
   lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv run --locked --group test ruff check .
+  files:  # the tests that read every file of the repository, the README and the diagrams too: always, they take a second
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --locked --group test python -m pytest -q tests/test_line_endings.py tests/test_plugin_directory_files.py
   lock:  # the plugin runs `uv run --locked`: a uv.lock behind pyproject.toml stops it for everyone
     runs-on: ubuntu-latest
     steps:
