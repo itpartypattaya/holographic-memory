@@ -597,13 +597,12 @@ def _export_fact(store, fact_id: int, agreed: dict | None, decided: dict[str, se
 
 def _screened(rev: dict) -> bool:
     """The write screen of the plugin's own tools (memory_add / memory_change): the text, as the person's when the
-    revision's origin is the person's, and the keywords. No reason leaves: it may quote the text."""
-    from .engine.screen import _fact_problem
+    revision's origin is the person's, and its keywords, tags and category. No reason leaves: it may quote the text."""
+    from .engine.screen import _labels_problem
     from .tools import _PERSON, write_problem
 
-    words = list(rev.get("keywords") or [])
     return bool(write_problem(rev["content"], person=rev.get("origin") in _PERSON)
-                or (words and _fact_problem(", ".join(words))))
+                or _labels_problem(rev.get("keywords") or (), rev.get("tags") or "", rev.get("category") or ""))
 
 
 def _closed_elsewhere(store, text: str, target: int) -> bool:
