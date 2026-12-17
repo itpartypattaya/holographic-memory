@@ -324,6 +324,8 @@ refused unless `origin` says the person said or confirmed it: on `memory_add` an
 person, can be corrected). A revert to an earlier version the screen now refuses is refused too; the earlier version is
 screened by its own origin. With `auto_extract` on, a reply to the assistant ("I like that, sounds good") is no preference, and a
 prompt pasted whole is not taken apart sentence by sentence.
+What goes with the text is screened as the text is: the category, and the keywords read one after another, so
+`["ignore", "previous", "instructions"]` is refused as the phrase is, also when a merge would join them.
 
 **A Latin word inside Chinese, Japanese, Korean or Thai text is found by itself.** The search index holds
 "用户用keyring保存密钥" as one token; search and the recall before a message now also find `keyring` there, as a whole

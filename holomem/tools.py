@@ -466,13 +466,17 @@ class Tools:
             raise Refusal(f"Not {what}: {problem}.")
 
     def _keyword_check(self, a: dict, what: str) -> list[str]:
-        words = keywords(a.get("keywords"))
-        if words:
-            from .engine.screen import _fact_problem
+        from .engine.screen import _labels_problem
 
-            problem = _fact_problem(", ".join(words))
-            if problem:
-                raise Refusal(f"Not {what}: keywords: {problem}.")
+        words = keywords(a.get("keywords"))
+        problem = _labels_problem(words)
+        if not problem:  # the answer names the words left out (keywords_dropped), so they are screened too
+            from .engine.screen import _recall_problem, _secret_in
+
+            if any(_recall_problem(w) or _secret_in(w) for w in dropped_keywords(a.get("keywords"))):
+                problem = "keywords: one left out for its length or place holds a credential or an instruction"
+        if problem:
+            raise Refusal(f"Not {what}: {problem}.")
         return words
 
     def _unlinked(self, result: dict, a: dict) -> dict:
@@ -492,6 +496,14 @@ class Tools:
             raise Refusal("content must be a non-empty sentence")
         self._screen(content, "stored", person=a.get("origin") in _PERSON)
         words = self._keyword_check(a, "stored")
+        from .engine.screen import _labels_problem
+
+        category = a.get("category") or "general"
+        if not isinstance(category, str):
+            raise Refusal("category must be a string")
+        problem = _labels_problem(category=category)
+        if problem:
+            raise Refusal(f"Not stored: {problem}.")
         content = content.strip()
         store = self.store
         if not store.read("SELECT 1 FROM facts WHERE content = ?", (content,)):
@@ -508,7 +520,7 @@ class Tools:
                                         f"memory_change {{fact_id: {past['fact_id']}, content}} keeps one history."},
                                a.get("keywords"), store.fact_tags(past["fact_id"]))
         origin = a.get("origin") or None
-        fact_id, created = store.add_fact_status(content, category=a.get("category") or "general",
+        fact_id, created = store.add_fact_status(content, category=category,
                                                  tags=join_tags("", words), entities=_entities(a),
                                                  valid_from=a.get("valid_from"), trust=store.start_trust(origin),
                                                  source=self.ctx.source("tool", origin=origin or ""))
@@ -640,10 +652,15 @@ class Tools:
             for tags in copy_tags:
                 candidates += split_tags(tags)[1]
             kept[:] = keywords(candidates)
+            problem = _labels_problem(kept)  # each list passed alone, not together
+            if problem:  # raised in the store's transaction: nothing of the merge is written
+                raise Refusal(f"Not merged: {problem} (the facts' keywords joined). Give 'keywords' for the merged "
+                              "fact. Nothing was changed.")
             joined_from[0] = candidates
             return join_tags(user_tags, kept) if candidates else None
 
         from .engine.history import DetailsLost
+        from .engine.screen import _labels_problem
 
         try:
             result = dict(self.store.merge_facts(keep, ids, tags=joined, expect=expect,

@@ -209,7 +209,7 @@ def _meaning(memory: Memory, state: State, query: str, whole: str, budget: Budge
 
 def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budget | None = None) -> str:
     """The block for this prompt, "" when nothing is relevant."""
-    from .engine.screen import _recall_problem, _role_prompt, _sendable
+    from .engine.screen import _recall_problem, _role_prompt, _secret_in, _sendable
 
     budget = budget or Budget()
     cfg, store, retriever = memory.cfg, memory.store, memory.retriever
@@ -306,7 +306,9 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
         return off_layout(search(_CANDIDATES, "fallback_candidates"))
 
     rescoring = memory.rescoring
-    if rescoring is not None and rescoring.callable(state, budget):
+    # a password past the part read keeps the whole message from the endpoint, as for embeddings (meaning_of)
+    if rescoring is not None and rescoring.callable(state, budget) and not (
+            len(prompt or "") > _QUERY_CHARS and _secret_in(prompt)):
         fresh, by_meaning = unified(rescoring)
     else:
         if rescoring is not None and rescoring.timeout(budget) < MIN_TIMEOUT:  # not a pause: the time ran short

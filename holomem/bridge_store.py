@@ -597,13 +597,12 @@ def _export_fact(store, fact_id: int, agreed: dict | None, decided: dict[str, se
 
 def _screened(rev: dict) -> bool:
     """The write screen of the plugin's own tools (memory_add / memory_change): the text, as the person's when the
-    revision's origin is the person's, and the keywords. No reason leaves: it may quote the text."""
-    from .engine.screen import _fact_problem
+    revision's origin is the person's, and its keywords, tags and category. No reason leaves: it may quote the text."""
+    from .engine.screen import _labels_problem
     from .tools import _PERSON, write_problem
 
-    words = list(rev.get("keywords") or [])
     return bool(write_problem(rev["content"], person=rev.get("origin") in _PERSON)
-                or (words and _fact_problem(", ".join(words))))
+                or _labels_problem(rev.get("keywords") or (), rev.get("tags") or "", rev.get("category") or ""))
 
 
 def _closed_elsewhere(store, text: str, target: int) -> bool:
@@ -881,7 +880,8 @@ class Receiver:
     def _revert(self, op: dict) -> tuple:
         """The target's own revert (revert_fact). The version it would make current — the ended head for an undone
         end, the one the current version replaced otherwise — must be `restore_of` (`changed_since`); the text it
-        brings back passes the screen (`screened`) and is no other current fact's (`exists`)."""
+        brings back, its tags and category pass the screen (`screened`) and is no other current fact's (`exists`)."""
+        from .engine.screen import _labels_problem
         from .tools import _PERSON, write_problem
 
         store = self.store
@@ -899,7 +899,8 @@ class Receiver:
         if fact is None or back["status"] != "ended":  # a text becomes current again (not: a resume undone)
             if store._one("SELECT 1 FROM facts WHERE content = ? AND fact_id != ?", (back["content"], target)):
                 return "exists", target, before
-            if write_problem(back["content"], (back["src_origin"] or None) in _PERSON):
+            if write_problem(back["content"], (back["src_origin"] or None) in _PERSON) or _labels_problem(
+                    tags=back["tags"] or "", category=back["category"] or ""):
                 return "screened", target, before
         with self._expecting(op, bring_back=True, resume=head is not None and head["status"] == "ended"):
             store.revert_fact(target, screen=lambda text, origin: write_problem(text, origin in _PERSON))
