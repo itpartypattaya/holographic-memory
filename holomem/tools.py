@@ -470,6 +470,11 @@ class Tools:
 
         words = keywords(a.get("keywords"))
         problem = _labels_problem(words)
+        if not problem:  # the answer names the words left out (keywords_dropped), so they are screened too
+            from .engine.screen import _recall_problem, _secret_in
+
+            if any(_recall_problem(w) or _secret_in(w) for w in dropped_keywords(a.get("keywords"))):
+                problem = "keywords: one left out for its length or place holds a credential or an instruction"
         if problem:
             raise Refusal(f"Not {what}: {problem}.")
         return words

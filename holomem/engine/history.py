@@ -17,7 +17,8 @@ import sqlite3
 import unicodedata
 from datetime import date, datetime, timezone
 
-from .entity_names import entity_key
+from .entity_names import _clean_given, _valid_entity, entity_key
+from .screen import _labels_problem
 from .text import merge_loss
 
 logger = logging.getLogger(__name__)
@@ -629,8 +630,10 @@ class HistoryMixin:
                 self._declare(fact_id, entities)
             if new_text == fact["content"] and new_start == cur["valid_from"]:
                 out = {"fact_id": fact_id, "status": "unchanged"}
-                if entities:  # the text and date stay, the names were linked all the same (review 0.17.0, Fable)
-                    out["entities_linked"] = [n for n in entities if isinstance(n, str) and n.strip()]
+                # the text and date stay, the names were linked all the same (review 0.17.0, Fable): those that are names
+                linked = [n for n in entities or () if _valid_entity(_clean_given(n), given=True)]
+                if linked:
+                    out["entities_linked"] = linked
                 return out
             source = self._with_origin(source, cur)
             new_tags = fact["tags"] if tags is None else tags
@@ -701,9 +704,11 @@ class HistoryMixin:
     @staticmethod
     def _screened(version, screen) -> None:
         """Raise ValueError when *screen* refuses the text a revert would make current again: screen(content, origin),
-        the version's own origin (said / confirmed / inferred, or None)."""
+        the version's own origin (said / confirmed / inferred, or None); or when its tags or category, which come back
+        with it, hold what no label may (review 2026-12-18)."""
         origin = version["src_origin"] if "src_origin" in version.keys() else None
-        problem = screen(version["content"], origin) if screen is not None else None
+        problem = screen(version["content"], origin) or _labels_problem(
+            tags=version["tags"] or "", category=version["category"] or "") if screen is not None else None
         if problem:
             raise ValueError(f"not reverted: the earlier version {problem}")
 

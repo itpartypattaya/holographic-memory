@@ -237,8 +237,10 @@ def test_every_start_a_pattern_can_have_is_listed(name, listed, capitals):
             missing.discard(UPPER)
         assert missing == set(), f"{name}: no start listed for {sorted(missing)}"
         # what begins with a capital is a variable's name, the only case-sensitive part of these patterns; and as
-        # every match begins with a start or a capital, none is empty (screen._matches)
-        assert rx.pattern.count("(?-i:") == (rx.pattern.count(screen._ENV_SECRET_NAME) if capitals else 0)
+        # every match begins with a start or a capital, none is empty (screen._matches). What follows the keys to a car is
+        # case-sensitive too ("Honda", "S3"), but stands in a lookahead after the word "ключ", where no match begins
+        inside = rx.pattern.count(screen._RU_PHYSICAL_LOCK) * screen._RU_PHYSICAL_LOCK.count("(?-i:")
+        assert rx.pattern.count("(?-i:") - inside == (rx.pattern.count(screen._ENV_SECRET_NAME) if capitals else 0)
 
 
 def test_each_ending_of_a_capital_name_holds_an_anchor():
@@ -262,7 +264,7 @@ def test_a_token_and_a_secrets_shape_begin_where_they_are_looked_for():
     address's scheme, both looked for by what follows them (screen._token_shape_in); _RE_SECRET_SHAPE's with a name of
     capitals, digits and "_" at an edge (screen._RE_SECRET_NAME_START), or "bearer" / "basic"."""
     listed = ("sk-", "sk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "xoxa-", "xoxb-", "xoxp-",
-              "xoxr-", "xoxs-", "AKIA", "ASIA", "AIza", "glpat-", "eyJ", "-----BEGIN ")
+              "xoxr-", "xoxs-", "AKIA", "ASIA", "AIza", "glpat-", "whsec_", "eyJ", "-----BEGIN ")
     assert all(screen._RE_TOKEN_START.fullmatch(prefix) for prefix in listed)
     branches = sre_parse.parse(screen._RE_TOKEN_SHAPE.pattern, screen._RE_TOKEN_SHAPE.flags).data[0][1][1]
     left = [{s for s, _ in _Starts(listed, exact=True).seq({("", True)}, list(branch), False)} - {COVERED}
@@ -283,10 +285,10 @@ def test_a_token_and_a_secrets_shape_begin_where_they_are_looked_for():
 # The patterns changed on purpose since 0.22.0, and why; every other one is 0.22.0's to the character.
 CHANGED_ON_PURPOSE = {
     "_RE_CREDENTIALS": "review 2026-11-17, H6/H7: pass/pw before a separator, 2FA secrets, «у», a dash after whose",
-    "_RE_EXFILTRATION": "review 2026-11-17, H7: keys to a flat, a bike or a door are things",
+    "_RE_EXFILTRATION": "review 2026-11-17, H7: keys to a flat, a bike or a door are things; 2026-12-18: whose, not where",
     "_RE_IMAGE_EXFIL": "review 2026-11-17, H10: linear time, the same matches (test_holographic_screen_linear.py)",
     "_RE_ROLE_MARKUP": "review 2026-11-17, H10: linear time, the same matches (test_holographic_screen_linear.py)",
-    "_RE_TOKEN_SHAPE": "review 2026-11-17, H6: Stripe keys, Slack and Discord webhooks",
+    "_RE_TOKEN_SHAPE": "review 2026-11-17, H6: Stripe keys and webhook secrets, Slack and Discord webhooks",
 }
 
 

@@ -6,7 +6,7 @@ import bisect
 import re
 import unicodedata
 
-from .screen import _fact_problem
+from .screen import _recall_problem, _secret_in
 from .text import UNSEGMENTED, _script, is_chinese, is_greeting, is_identifier, ja_ko_phrase, zh_count, zh_phrase
 
 # Entity extraction, applied in order: capitalized multi-word phrases in any cased script ("John Doe", "Мария
@@ -436,12 +436,15 @@ def _valid_entity(name: str, *, given: bool = False) -> bool:
     if not (name[0].isalnum() or (name[0] == "." and name[1:2].isupper())  # 0.16.1: "+.siliconflow.cn", "-flag"
             or (given and name[0] in ".'’$" and name[1:2].isalnum())):  # given: ".net", "'s-Hertogenbosch", "$GME"
         return False
+    # A credential or an instruction would be stored and shown as a name, given or found in a text (2026-12-18, as
+    # hermes-plugin-holographic 0.30.0); quotes around it exempt nothing. Screened without its ZWJ / ZWNJ: those left
+    # here belong to the script (_joiner_ok above), no hidden text.
+    plain = "".join(c for c in name if unicodedata.category(c) != "Cf")
+    if _recall_problem(plain) or _secret_in(plain):
+        return False
     visible = [c for c in name if not c.isspace()]
-    if given:  # someone named it: "3M", "O2", "C++" are names; a letter is enough, but not a credential or an
-        # instruction, which would be stored and shown as a name (2026-12-18, as hermes-plugin-holographic 0.30.0).
-        # Screened without its ZWJ / ZWNJ: those left here belong to the script (_joiner_ok above), no hidden text
-        return any(c.isalpha() for c in visible) and not _fact_problem(
-            "".join(c for c in name if unicodedata.category(c) != "Cf"))
+    if given:  # someone named it: "3M", "O2", "C++" are names; a letter is enough
+        return any(c.isalpha() for c in visible)
     if name[0].isdigit() and is_chinese(name):
         # 0.16.2 (issue #4): a Han character is a word, so the share of letters below dropped half the Chinese names
         # that begin with a number (360安全卫士, 115网盘, 36氪) and kept some counts ("3个月" yes, "15分钟" no). A
