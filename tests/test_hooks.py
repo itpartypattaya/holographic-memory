@@ -211,7 +211,8 @@ def _facts(home: Path) -> list[tuple[str, float]]:
 
 
 def test_auto_extract_stores_a_stated_preference(home):
-    seed(home, [("Bob runs a bakery on the corner", [])], "auto_extract = true\n")
+    # the longest deadline: auto_extract is left out, by design, when a slow machine has used it up (EXTRACT_MIN_LEFT)
+    seed(home, [("Bob runs a bakery on the corner", [])], "auto_extract = true\nhook_deadline_seconds = 25\n")
     hook(home, "user-prompt", prompt("I prefer tabs over spaces in Python code. Can you reformat the file?"))
     facts = _facts(home)
     assert ("I prefer tabs over spaces in Python code.", 0.4) in facts

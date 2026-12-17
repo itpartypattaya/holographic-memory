@@ -55,16 +55,18 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       # the dependencies as uv.lock holds them, pytest from the lock's test group; on every core; the slowest tests, so a
-      # slowdown shows in the log
+      # slowdown shows in the log. Windows keeps a core free: with all four busy, a process the tests start stood still for
+      # up to 20 seconds
       - name: holomem's tests and tests/engine
         shell: bash
         env:
           PART: ${{ matrix.part }}
           PARTS: ${{ matrix.os == 'windows-latest' && 2 || 1 }}
+          PROCESSES: ${{ matrix.os == 'windows-latest' && 3 || 'auto' }}
         run: |
           files=$(find tests -name 'test_*.py' -printf '%s %p\n' | LC_ALL=C sort -k1,1nr -k2 \
             | awk -v part="$PART" -v parts="$PARTS" 'NR % parts == part % parts {print $2}')
-          uv run --locked --group test python -m pytest -q -n auto --durations=25 $files
+          uv run --locked --group test python -m pytest -q -n "$PROCESSES" --durations=25 $files
   lint:
     runs-on: ubuntu-latest
     steps:
