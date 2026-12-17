@@ -285,7 +285,8 @@ def test_a_name_written_with_a_joiner_is_a_name(tools, name):
     assert [r["name"] for r in tools.store.read("SELECT name FROM entities")] == [name]
 
 
-def test_a_joiner_does_not_hide_a_password_in_a_name(tools):
-    name = "\u0643\u0644\u0645\u0629\u200c \u0627\u0644\u0633\u0631: Qwerty1234"  # Arabic "password: ..." with a non-joiner
+@pytest.mark.parametrize("gap", ["\u200c ", "\u200c"])  # beside the space and in its place (Gemini 4 Neon and Codex)
+def test_a_joiner_does_not_hide_a_password_in_a_name(tools, gap):
+    name = f"\u0643\u0644\u0645\u0629{gap}\u0627\u0644\u0633\u0631: Qwerty1234"  # Arabic "password: ..." with a non-joiner
     answer, _ = call(tools, "memory_add", content="The router stands in the hall", entities=[name], origin="said")
     assert [n["index"] for n in answer["entities_not_linked"]] == [0]
