@@ -275,3 +275,17 @@ def test_a_name_that_only_speaks_of_keys_is_a_name(tools):
     answer, _ = call(tools, "memory_add", content="We compared four products", entities=names, origin="said")
     assert "entities_not_linked" not in answer
     assert sorted(r["name"] for r in tools.store.read("SELECT name FROM entities")) == sorted(names)
+
+
+@pytest.mark.parametrize("name", ["\u0639\u0644\u06cc\u200c\u0631\u0636\u0627", "\u0936\u0930\u094d\u200d\u092e\u093e"])
+def test_a_name_written_with_a_joiner_is_a_name(tools, name):
+    """Persian "Ali-Reza" holds a zero-width non-joiner and Hindi a joiner: letters of the script, not hidden text."""
+    answer, _ = call(tools, "memory_add", content="The new colleague starts on Monday", entities=[name], origin="said")
+    assert "entities_not_linked" not in answer, answer
+    assert [r["name"] for r in tools.store.read("SELECT name FROM entities")] == [name]
+
+
+def test_a_joiner_does_not_hide_a_password_in_a_name(tools):
+    name = "\u0643\u0644\u0645\u0629\u200c \u0627\u0644\u0633\u0631: Qwerty1234"  # Arabic "password: ..." with a non-joiner
+    answer, _ = call(tools, "memory_add", content="The router stands in the hall", entities=[name], origin="said")
+    assert [n["index"] for n in answer["entities_not_linked"]] == [0]

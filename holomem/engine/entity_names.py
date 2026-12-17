@@ -438,8 +438,10 @@ def _valid_entity(name: str, *, given: bool = False) -> bool:
         return False
     visible = [c for c in name if not c.isspace()]
     if given:  # someone named it: "3M", "O2", "C++" are names; a letter is enough, but not a credential or an
-        # instruction, which would be stored and shown as a name (2026-12-18, as hermes-plugin-holographic 0.30.0)
-        return any(c.isalpha() for c in visible) and not _fact_problem(name)
+        # instruction, which would be stored and shown as a name (2026-12-18, as hermes-plugin-holographic 0.30.0).
+        # Screened without its ZWJ / ZWNJ: those left here belong to the script (_joiner_ok above), no hidden text
+        return any(c.isalpha() for c in visible) and not _fact_problem(
+            "".join(c for c in name if unicodedata.category(c) != "Cf"))
     if name[0].isdigit() and is_chinese(name):
         # 0.16.2 (issue #4): a Han character is a word, so the share of letters below dropped half the Chinese names
         # that begin with a number (360安全卫士, 115网盘, 36氪) and kept some counts ("3个月" yes, "15分钟" no). A
