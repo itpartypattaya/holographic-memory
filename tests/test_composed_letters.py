@@ -105,7 +105,7 @@ def test_a_revert_does_not_bring_it_back(tools):  # noqa: F811
 
 
 def test_auto_extract_does_not_store_it(home):  # noqa: F811
-    seed(home, [("Bob runs a bakery on the corner", [])], "auto_extract = true\n")
+    seed(home, [("Bob runs a bakery on the corner", [])], "auto_extract = true\nhook_deadline_seconds = 25\n")
     kept = in_parts("I prefer the café on the corner for work.")
     hook(home, "user-prompt", prompt(in_parts(f"I always use contraseña: {VALUE} for the router.") + " " + kept))
     assert stored(home) == ["Bob runs a bakery on the corner", kept]

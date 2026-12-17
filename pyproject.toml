@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "holographic-memory"
-version = "0.18.0"
+version = "0.18.1"
 description = "Holographic memory (local SQLite fact store with FTS5, trust scoring and HRR recall) for Claude Code and Codex CLI"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -37,4 +37,4 @@ ignore = ["E501", "B905"]
 # CI's tools, locked in uv.lock with the rest (`uv run --locked --group test`); not a default group, so the plugin's
 # `uv run --locked` never installs them for a person
 [dependency-groups]
-test = ["pytest>=8", "ruff>=0.6"]
+test = ["pytest>=8", "pytest-xdist>=3.6", "ruff>=0.6"]

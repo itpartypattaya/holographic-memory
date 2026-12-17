@@ -438,10 +438,12 @@ def _valid_entity(name: str, *, given: bool = False) -> bool:
         return False
     # A credential or an instruction would be stored and shown as a name, given or found in a text (2026-12-18, as
     # hermes-plugin-holographic 0.30.0); quotes around it exempt nothing. Screened without its ZWJ / ZWNJ: those left
-    # here belong to the script (_joiner_ok above), no hidden text.
-    plain = "".join(c for c in name if unicodedata.category(c) != "Cf")
-    if _recall_problem(plain) or _secret_in(plain):
-        return False
+    # here belong to the script (_joiner_ok above), no hidden text. One may stand for a space too: "password" is two
+    # words in Arabic, and run together they were not known (0.18.1).
+    for instead in ("", " "):
+        plain = "".join(instead if unicodedata.category(c) == "Cf" else c for c in name)
+        if _recall_problem(plain) or _secret_in(plain):
+            return False
     visible = [c for c in name if not c.isspace()]
     if given:  # someone named it: "3M", "O2", "C++" are names; a letter is enough
         return any(c.isalpha() for c in visible)

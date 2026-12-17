@@ -246,7 +246,9 @@ def test_memory_recall_keeps_a_stated_preference_with_auto_extract(home):
     """auto_extract stores the person's stated preference from each prompt, through memory_recall as through the
     command hook; a service message stores nothing."""
     home.mkdir(parents=True)
-    (home / "config.toml").write_text("auto_extract = true\n", encoding="utf-8")
+    # the longest deadline: what is stored is asked here, and auto_extract is left out, by design, when a slow machine has
+    # used the time of the hook up (EXTRACT_MIN_LEFT; a Windows runner stood still for seconds, 2026-12-18)
+    (home / "config.toml").write_text("auto_extract = true\nhook_deadline_seconds = 25\n", encoding="utf-8")
     client = Client(home).start()
     try:
         _recall(client, "I prefer tabs over spaces in Python code. Can you reformat the file?")
