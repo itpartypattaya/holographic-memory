@@ -1,9 +1,13 @@
 """A failed test shows the log of every store it made (holomem.log): a hook its deadline cut, a search by meaning or a
 rescoring call skipped for time say there which step took the time. It also shows the stack of any process it started
 that ran past _launch.STALL (stack-<pid>.txt): where a hung hook or command stood. On a CI machine the temporary
-folders are gone after the run; this is how both reach the report."""
+folders are gone after the run; this is how both reach the report.
+
+HOLOMEM_TEST_PART=k/n runs every n-th test from the k-th, by test id: the n machines of a CI job share the suite in
+halves of about the same time, which a split by file does not give (one file of slow tests outweighs the rest)."""
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
@@ -12,6 +16,17 @@ import pytest
 from _launch import STACKS
 
 _LOG_CHARS = 4000
+
+
+def pytest_collection_modifyitems(config, items):
+    part = os.environ.get("HOLOMEM_TEST_PART")
+    if not part:
+        return
+    k, n = (int(x) for x in part.split("/"))
+    ids = sorted(item.nodeid for item in items)
+    mine = {nodeid for i, nodeid in enumerate(ids) if i % n == k - 1}
+    config.hook.pytest_deselected(items=[item for item in items if item.nodeid not in mine])
+    items[:] = [item for item in items if item.nodeid in mine]
 
 
 @pytest.fixture(autouse=True)

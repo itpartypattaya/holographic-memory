@@ -42,10 +42,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.12"]
-        part: [1, 2]
-        exclude:  # Windows takes three times as long as Linux: two machines, every second test file each,
-                  # the largest first (a large file is mostly a slow one)
+        part: [1, 2, 3, 4]
+        exclude:  # Linux: one machine, every core
           - {os: ubuntu-latest, part: 2}
+          - {os: ubuntu-latest, part: 3}
+          - {os: ubuntu-latest, part: 4}
     runs-on: ${{ matrix.os }}
     # a hung test stops here, not at GitHub's default of 6 hours
     timeout-minutes: 40
@@ -54,19 +55,15 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
-      # the dependencies as uv.lock holds them, pytest from the lock's test group; on every core; the slowest tests, so a
-      # slowdown shows in the log. Windows keeps a core free: with all four busy, a process the tests start stood still for
-      # up to 20 seconds
+      # the dependencies as uv.lock holds them, pytest from the lock's test group; the slowest tests are printed, so a
+      # slowdown shows in the log. Windows: four machines, every fourth test each (tests/conftest.py), one process: with
+      # several at once its disk stood still for seconds, and tests waiting on their hooks' deadlines failed (2026-12-18)
       - name: holomem's tests and tests/engine
         shell: bash
         env:
-          PART: ${{ matrix.part }}
-          PARTS: ${{ matrix.os == 'windows-latest' && 2 || 1 }}
-          PROCESSES: ${{ matrix.os == 'windows-latest' && 3 || 'auto' }}
-        run: |
-          files=$(find tests -name 'test_*.py' -printf '%s %p\n' | LC_ALL=C sort -k1,1nr -k2 \
-            | awk -v part="$PART" -v parts="$PARTS" 'NR % parts == part % parts {print $2}')
-          uv run --locked --group test python -m pytest -q -n "$PROCESSES" --durations=25 $files
+          HOLOMEM_TEST_PART: ${{ matrix.os == 'windows-latest' && format('{0}/4', matrix.part) || '' }}
+          PROCESSES: ${{ matrix.os == 'windows-latest' && '0' || 'auto' }}
+        run: uv run --locked --group test python -m pytest -q -n "$PROCESSES" --durations=25 tests  # holomem's and tests/engine
   lint:
     runs-on: ubuntu-latest
     steps:
