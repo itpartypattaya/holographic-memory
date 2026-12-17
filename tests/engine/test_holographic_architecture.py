@@ -1,8 +1,8 @@
 """What a module may import, checked by reading its source (no import runs).
 
-entity_names.py holds the rules of what a name is; store and entities read them. It leans on text.py
-and three standard modules only, so it never pulls in the store or a network client, and it can be read
-(or copied) on its own. A new import there is a decision: make it here, in ALLOWED."""
+entity_names.py holds the rules of what a name is; store and entities read them. It leans on text.py,
+screen.py (a credential is no name; it needs the standard library only) and three standard modules, so it never pulls in
+the store or a network client, and it can be read (or copied) on its own. A new import there is a decision: make it here, in ALLOWED."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2] / "holomem" / "engine"
 
 # module -> what it may import: top-level standard modules by name, the engine's own modules as ".name"
 ALLOWED = {
-    "entity_names.py": {"bisect", "re", "unicodedata", ".text"},
+    "entity_names.py": {"bisect", "re", "unicodedata", ".screen", ".text"},
 }
 
 
