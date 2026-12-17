@@ -667,10 +667,12 @@ class Embedder:
             self._failed(f"HTTP {exc.code}{hint}")
             return None
         except urllib.error.URLError as exc:
-            self._failed(f"cannot reach the endpoint ({type(exc.reason).__name__})")
+            # one name for a time-out, whichever clock ends it first: urllib's, here, or the caller's wait, above
+            self._failed("no answer (timeout)" if isinstance(exc.reason, TimeoutError)
+                         else f"cannot reach the endpoint ({type(exc.reason).__name__})")
             return None
         except (OSError, ValueError, http.client.HTTPException) as exc:  # timeout, reset, a broken answer
-            self._failed(f"no answer ({type(exc).__name__})")
+            self._failed(f"no answer ({'timeout' if isinstance(exc, TimeoutError) else type(exc).__name__})")
             return None
         except Exception as exc:  # noqa: BLE001 - anything else raised while sending: a category, never its text
             self._failed(f"no answer ({type(exc).__name__})")

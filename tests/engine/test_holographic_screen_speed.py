@@ -11,7 +11,9 @@ pattern only where one of its words can begin (screen.py, "Long texts"). These t
   copy keeps every letter where the case-blind engine finds it; a text with no character `_hidden_char` looks for is
   printable; and every screen function gives what 0.22.0's gives (tests/engine/fixtures/screen_0220.py, a frozen copy) on
   every string this suite writes, on a seeded corpus of credentials, requests, instructions, token shapes and the
-  scripts without spaces, and on long texts — prose, logs, hex.
+  scripts without spaces, and on long texts — prose, logs, hex. Since 2026-12-18 the screen reads a text with its
+  letters composed (NFC; tests/test_composed_letters.py), so what it decides is what 0.22.0 decided on the composed
+  text: 0.22.0 let "KEY … = gatito2024" through when its K was the Kelvin sign (U+212A), which NFC makes a K.
 """
 
 import ast
@@ -532,11 +534,17 @@ def long_text(kind, size, seed):
     return "".join(out)[:size]
 
 
+# What the store, recall and the network calls ask; the other functions get the text these have composed.
+COMPOSING = ("_fact_problem", "_recall_problem", "_secret_in", "_sendable")
+
+
 def _differences(texts):
     out = []
     for text in texts:
+        composed = unicodedata.normalize("NFC", text)
         for name in FUNCTIONS:
-            old, new = getattr(REF, name)(text), getattr(screen, name)(text)
+            old = getattr(REF, name)(composed if name in COMPOSING else text)
+            new = getattr(screen, name)(text)
             if old != new:
                 out.append((name, text[:200], old, new))
     return out

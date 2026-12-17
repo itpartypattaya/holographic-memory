@@ -124,6 +124,16 @@ def test_the_pause_grows_and_ends_with_a_success(tmp_path, endpoint, monkeypatch
     assert e.embed(["a"]) is not None and e.status() == "ready"
 
 
+@pytest.mark.parametrize("raised", [TimeoutError("read timed out"), urllib.error.URLError(TimeoutError("timed out"))])
+def test_a_time_out_has_one_name_whichever_clock_ends_it(endpoint, raised):
+    """The caller's wait and the request's own time-out end at the same moment; the status called one time-out
+    "timeout" or "TimeoutError" by chance, and one before the headers "cannot reach the endpoint"."""
+    e = embeddings.Embedder(embeddings.Settings(ON), values=KEYS)
+    endpoint.fail = raised
+    assert e.query("which machine copies our data while we sleep?") is None
+    assert e.status().startswith("paused after an error (no answer (timeout))")
+
+
 # -- the endpoint -----------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("url, refused", [

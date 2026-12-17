@@ -905,9 +905,16 @@ _RE_VISIBLE_SPACE = re.compile(r"[\t\n\r\xa0\u1680\u2000-\u200a\u2028\u2029\u202
 _INVISIBLE = frozenset("\u200b\u200c\u200d\u2060\ufeff\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")  # zero-width, word joiner, BOM, bidi controls
 
 
+def _composed(text: str) -> str:
+    """*text* with its letters written whole (NFC), as the patterns here write them. macOS file names and some PDFs give
+    "é" as "e" + an accent and a Hangul syllable as its parts: "contraseña: …", "비밀번호: …" looked the same and were not
+    found, so the password was stored, recalled and could be sent (as hermes-plugin-holographic 0.54.1)."""
+    return text if text.isascii() else unicodedata.normalize("NFC", text)
+
+
 def _fact_problem(content: str) -> str | None:
     """Why *content* should not be stored as a fact, or None."""
-    text = (content or "").strip()
+    text = _composed(content or "").strip()
     if len(text) > _FACT_MAX_CHARS:
         return f"too long for a fact ({len(text)} characters; at most {_FACT_MAX_CHARS}): store the conclusion"
     if text[:1] in "{[":
@@ -947,7 +954,7 @@ def _recall_problem(content: str) -> str | None:
     poor fact, not a dangerous one. Quotes do not exempt an instruction here (they do when storing): a quoted
     instruction is fine to keep and to show on request, but recall would put it into the prompt by itself, and
     a note quoted as telling the assistant to drop its rules reads the same to a model as the bare instruction."""
-    text = (content or "").strip()
+    text = _composed(content or "").strip()
     if _RE_ROLE_MARKUP.search(text):
         return "chat-role or tool-call markup"
     folded = _folded(text)
@@ -1005,7 +1012,7 @@ _RE_FOR_YOU = re.compile(r"\bas\s+(?:you\s+)?(?:requested|asked|instructed)\b(?!
 
 def _role_prompt(content: str) -> bool:
     """A prompt to an assistant, not a fact (_RE_ROLE_OPEN and _RE_ROLE_TASK)."""
-    text = content or ""
+    text = _composed(content or "")
     return _RE_ROLE_OPEN.search(text) is not None and any(
         _RE_CONDITION.search(text, 0, m.start()) is None for m in _RE_ROLE_TASK.finditer(text))
 
@@ -1035,6 +1042,7 @@ _RE_SECRET_SHAPE = re.compile(
 
 def _secret_in(text: str) -> bool:
     """Does *text* look like it holds a secret? A credential, a secret's shape, or an encoded blob."""
+    text = _composed(text)
     if _token_shape_in(text):
         return True  # before folding the text: _has_credential looks for these first
     folded = _folded(text)
