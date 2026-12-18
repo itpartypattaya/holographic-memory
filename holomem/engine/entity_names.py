@@ -437,13 +437,23 @@ def _valid_entity(name: str, *, given: bool = False) -> bool:
             or (given and name[0] in ".'’$" and name[1:2].isalnum())):  # given: ".net", "'s-Hertogenbosch", "$GME"
         return False
     # A credential or an instruction would be stored and shown as a name, given or found in a text (2026-12-18, as
-    # hermes-plugin-holographic 0.30.0); quotes around it exempt nothing. Screened without its ZWJ / ZWNJ: those left
-    # here belong to the script (_joiner_ok above), no hidden text. One may stand for a space too: "password" is two
-    # words in Arabic, and run together they were not known (0.18.1).
-    for instead in ("", " "):
-        plain = "".join(instead if unicodedata.category(c) == "Cf" else c for c in name)
-        if _recall_problem(plain) or _secret_in(plain):
-            return False
+    # hermes-plugin-holographic 0.30.0); quotes around it exempt nothing. Its ZWJ / ZWNJ belong to the script
+    # (_joiner_ok above), no hidden text, but each may stand inside a word or in place of a space ("password" is two
+    # words in Arabic, 0.18.1), the two in one name too, «كلم‌ة‌السر» (Codex review of hermes-plugin-holographic#244):
+    # every reading is screened. More than four are refused
+    parts = [""]
+    for c in name:
+        if unicodedata.category(c) == "Cf":
+            parts.append("")
+        else:
+            parts[-1] += c
+    if len(parts) > 5:
+        return False
+    readings = parts[:1]
+    for part in parts[1:]:
+        readings = [r + gap + part for r in readings for gap in ("", " ")]
+    if any(_recall_problem(plain) or _secret_in(plain) for plain in readings):
+        return False
     visible = [c for c in name if not c.isspace()]
     if given:  # someone named it: "3M", "O2", "C++" are names; a letter is enough
         return any(c.isalpha() for c in visible)
