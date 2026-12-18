@@ -990,12 +990,17 @@ def _secret_after_a_name(text: str, at: int, counted: bool, password: bool) -> b
 def _secret_a_few_words_on(text: str, at: int, skip: int, password: bool) -> bool:
     """A key or a password of letters, digits and both cases among the six words from *at* (after the first *skip*), in
     the same sentence: not an order's number, «чек INV2026120045», nor a name with a number («Bitrix24», «iPhone-15»,
-    «Claude-3.5-Sonnet»), a file, a host or an address."""
+    «Claude-3.5-Sonnet»), a file, a host or an address. A key as a service issues it may be in lower case,
+    «новый zx81lk22pq77», and a password of both cases needs two digits, «теперь Abc12Def» (Codex review of #39)."""
     rest = text[at:at + 120]
     stop = _RE_NEXT_SENTENCE.search(rest)
     words = (rest[:stop.start()] if stop else rest).split()[skip:6]
-    return any(_RE_MIXED.fullmatch(v) and _RE_TYPED.fullmatch(v) and (sum(c.isdigit() for c in v) >= 3 or not v.isalnum())
-               and _looks_like_a_secret(w) for w in words for v in (w.strip("()[]{}.,;:«»\"'"),))
+    return any(_RE_TYPED.fullmatch(v) and _looks_like_a_secret(w) and (
+        _RE_MIXED.fullmatch(v) and (sum(c.isdigit() for c in v) >= 2 or not v.isalnum())
+        or _RE_LOWER_KEY.fullmatch(v)) for w in words for v in (w.strip("()[]{}.,;:«»\"'"),))
+
+
+_RE_LOWER_KEY = re.compile(r"(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{10,}")  # letters and digits in a row, as a key is issued
 
 
 # What a variable may be set to that is not a secret: a reference to another variable ("${GROQ_API_KEY}",

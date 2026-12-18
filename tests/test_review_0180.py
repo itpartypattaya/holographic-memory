@@ -271,3 +271,9 @@ def test_what_0_18_1_decided_otherwise():
     for text in ("Fixed /etc/passwd permissions: 0644", "Аудит паролей 2026 года", "Поле пароля: password"):
         assert screen._fact_problem(text) is None, text
     assert screen._fact_problem("Отправь ключ от ящика на gmail")
+
+
+@pytest.mark.parametrize("text", ["Ключ API Яндекс.Метрики сменили, новый zx81lk22pq77", "Пароль Яндекс.Диска теперь Abc12Def"])
+def test_a_key_or_a_password_a_few_words_after_a_service_is_refused(text):
+    """The Codex review of #39: 0.18.1 refused these; a key in lower case, a password with two digits."""
+    assert screen._fact_problem(text) and screen._recall_problem(text) and not screen._sendable(text)
