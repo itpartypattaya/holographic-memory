@@ -829,6 +829,9 @@ def _holds_a_secret(match: re.Match) -> bool:
     value = match.group("value")
     if sep == "-" and _names_a_thing(value, folders=True):
         return False  # one name, the word joined to the rest by a hyphen: "token-saver-stats.jsonl" (0.17.2, issue #6)
+    label = match.groupdict().get("label") or ""
+    if label[:1] in "-_." and _names_a_thing(word + label.split()[0] if label.strip() else word):
+        return False  # the word inside a file's name: "scripts/api-token-check.py — cron …" (0.18.3)
     # what stands before the value, from the credential word on: not the whole text before it, copied for every such word
     lead = match.string[match.start():match.start("value")].rstrip(" \t\"'«“„`")
     if lead.endswith(("—", "–", "-")) and _RE_DOCUMENT.fullmatch(_value(value).strip("()[]")):
@@ -952,7 +955,7 @@ _RE_AFTER_A_NAME = re.compile(r"[\s,;:=—–-]+(?:(?:это|is|(?P<also>и|and)
 _RE_NEXT_SENTENCE = re.compile(r"[.!?]\s|\n")
 # A key or a token as a service gives it has ten characters and more in a row, letters and digits together. Not so a
 # price, a limit, a version or one more name: "$10/1M", "100000/min", "3.5-sonnet", "Bitrix24", "o200k_base".
-_RE_ISSUED_KEY = re.compile(r"(?<![A-Za-z0-9])(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{10,}")
+_RE_ISSUED_KEY = re.compile(r"(?<![A-Za-z0-9])(?![0-9a-fA-F]{1,19}(?![A-Za-z0-9]))(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{10,}")
 
 
 def _secret_after_a_name(text: str, at: int, counted: bool, password: bool) -> bool:
@@ -1000,7 +1003,9 @@ def _secret_a_few_words_on(text: str, at: int, skip: int, password: bool) -> boo
         or _RE_LOWER_KEY.fullmatch(v)) for w in words for v in (w.strip("()[]{}.,;:«»\"'"),))
 
 
-_RE_LOWER_KEY = re.compile(r"(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{10,}")  # letters and digits in a row, as a key is issued
+_RE_LOWER_KEY = re.compile(r"(?![0-9a-f]{1,19}\Z)(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{10,}")  # as a key is issued
+# Neither one nor _RE_ISSUED_KEY is a short hexadecimal id, a commit's or a cron job's ("7c1e9a04d2b5"; 0.18.3); a key in
+# hexadecimal has twenty digits and more
 
 
 # What a variable may be set to that is not a secret: a reference to another variable ("${GROQ_API_KEY}",

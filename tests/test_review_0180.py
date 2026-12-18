@@ -277,3 +277,20 @@ def test_what_0_18_1_decided_otherwise():
 def test_a_key_or_a_password_a_few_words_after_a_service_is_refused(text):
     """The Codex review of #39: 0.18.1 refused these; a key in lower case, a password with two digits."""
     assert screen._fact_problem(text) and screen._recall_problem(text) and not screen._sendable(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Ключи сервиса проверяет сторож scripts/api-token-check.py — cron 7c1e9a04d2b5, по средам",
+    "The token-watch.py script — cron 9f8e7d6c5b4a, every Monday",
+    "Ключ API Яндекс.Метрики описан в коммите 3e12ffa9c0b1",
+])
+def test_a_file_named_after_a_token_and_a_hexadecimal_id_are_no_secret(text):
+    """A fact of this shape in a live store refused by 0.18.2 (stored by 0.18.1): "token" inside a file's name read as the credential
+    word, and a cron job's or a commit's id read as a key."""
+    assert screen._fact_problem(text) is None and screen._recall_problem(text) is None and screen._sendable(text)
+
+
+@pytest.mark.parametrize("text", ["Пароль Яндекс.Диска теперь zx81lk22pq77", "token-watch: Qwerty1234",
+                                  "Ключ API Яндекс.Метрики сменили, новый a1b2c3d4e5f6g7h8"])
+def test_a_key_beside_them_is_still_refused(text):
+    assert screen._fact_problem(text) and screen._recall_problem(text)
