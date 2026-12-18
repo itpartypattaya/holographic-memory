@@ -281,7 +281,7 @@ def test_a_key_or_a_password_a_few_words_after_a_service_is_refused(text):
 
 @pytest.mark.parametrize("text", [
     "Ключи сервиса проверяет сторож scripts/api-token-check.py — cron 7c1e9a04d2b5, по средам",
-    "The token-watch.py script — cron 9f8e7d6c5b4a, every Monday",
+    "The token-watch.py — cron 9f8e7d6c5b4a, every Monday",
     "Ключ API Яндекс.Метрики описан в коммите 3e12ffa9c0b1",
 ])
 def test_a_file_named_after_a_token_and_a_hexadecimal_id_are_no_secret(text):
