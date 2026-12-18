@@ -830,8 +830,10 @@ def _holds_a_secret(match: re.Match) -> bool:
     if sep == "-" and _names_a_thing(value, folders=True):
         return False  # one name, the word joined to the rest by a hyphen: "token-saver-stats.jsonl" (0.17.2, issue #6)
     label = match.groupdict().get("label") or ""
-    if label[:1] in "-_." and _names_a_thing(word + label.split()[0] if label.strip() else word):
-        return False  # the word inside a file's name: "scripts/api-token-check.py — cron …" (0.18.3)
+    if label[:1] in "-_." and _names_a_thing(word + label.split()[0] if label.strip() else word) and not (
+            assigned or set(match.string[match.end("label"):match.start("value")]) & set(":=：＝")):
+        # the word inside a file's name: "scripts/api-token-check.py — cron …"; "token-check.py: Qwerty1234" assigns
+        return False  # (0.18.3, Codex review of #40)
     # what stands before the value, from the credential word on: not the whole text before it, copied for every such word
     lead = match.string[match.start():match.start("value")].rstrip(" \t\"'«“„`")
     if lead.endswith(("—", "–", "-")) and _RE_DOCUMENT.fullmatch(_value(value).strip("()[]")):
@@ -955,7 +957,7 @@ _RE_AFTER_A_NAME = re.compile(r"[\s,;:=—–-]+(?:(?:это|is|(?P<also>и|and)
 _RE_NEXT_SENTENCE = re.compile(r"[.!?]\s|\n")
 # A key or a token as a service gives it has ten characters and more in a row, letters and digits together. Not so a
 # price, a limit, a version or one more name: "$10/1M", "100000/min", "3.5-sonnet", "Bitrix24", "o200k_base".
-_RE_ISSUED_KEY = re.compile(r"(?<![A-Za-z0-9])(?![0-9a-fA-F]{1,19}(?![A-Za-z0-9]))(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{10,}")
+_RE_ISSUED_KEY = re.compile(r"(?<![A-Za-z0-9])(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{10,}")
 
 
 def _secret_after_a_name(text: str, at: int, counted: bool, password: bool) -> bool:
@@ -997,15 +999,20 @@ def _secret_a_few_words_on(text: str, at: int, skip: int, password: bool) -> boo
     «новый zx81lk22pq77», and a password of both cases needs two digits, «теперь Abc12Def» (Codex review of #39)."""
     rest = text[at:at + 120]
     stop = _RE_NEXT_SENTENCE.search(rest)
-    words = (rest[:stop.start()] if stop else rest).split()[skip:6]
+    words = (rest[:stop.start()] if stop else rest).split()
     return any(_RE_TYPED.fullmatch(v) and _looks_like_a_secret(w) and (
         _RE_MIXED.fullmatch(v) and (sum(c.isdigit() for c in v) >= 2 or not v.isalnum())
-        or _RE_LOWER_KEY.fullmatch(v)) for w in words for v in (w.strip("()[]{}.,;:«»\"'"),))
+        or _RE_LOWER_KEY.fullmatch(v) and not (i and _RE_HEX_ID.fullmatch(v) and _RE_ID_WORD.fullmatch(words[i - 1])))
+        for i, w in enumerate(words[:6]) if i >= skip for v in (w.strip("()[]{}.,;:«»\"'"),))
 
 
-_RE_LOWER_KEY = re.compile(r"(?![0-9a-f]{1,19}\Z)(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{10,}")  # as a key is issued
-# Neither one nor _RE_ISSUED_KEY is a short hexadecimal id, a commit's or a cron job's ("7c1e9a04d2b5"; 0.18.3); a key in
-# hexadecimal has twenty digits and more
+_RE_LOWER_KEY = re.compile(r"(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{10,}")  # letters and digits in a row, as a key is issued
+# Not a commit's or a cron job's id a few words on, short hexadecimal after its name: «Ключ API описан в коммите
+# 3e12ffa9c0b1», «cron 7c1e9a04d2b5» (0.18.3); a password of the same shape after any other word is one, «Пароль
+# Яндекс.Диска теперь a1b2c3d4e5f» (Codex review of #40)
+_RE_HEX_ID = re.compile(r"[0-9a-f]{7,19}")
+_RE_ID_WORD = re.compile(r"(?:commit|коммит\w{0,3}|cron|крон\w{0,3}|sha\d{0,3}|hash|хе[шэ]\w{0,3}|id|job|build|сборк\w{0,2}"
+                         r"|run|issue|ticket)[:,]?", re.IGNORECASE)
 
 
 # What a variable may be set to that is not a secret: a reference to another variable ("${GROQ_API_KEY}",

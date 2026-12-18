@@ -290,7 +290,12 @@ def test_a_file_named_after_a_token_and_a_hexadecimal_id_are_no_secret(text):
     assert screen._fact_problem(text) is None and screen._recall_problem(text) is None and screen._sendable(text)
 
 
-@pytest.mark.parametrize("text", ["Пароль Яндекс.Диска теперь zx81lk22pq77", "token-watch: Qwerty1234",
-                                  "Ключ API Яндекс.Метрики сменили, новый a1b2c3d4e5f6g7h8"])
+@pytest.mark.parametrize("text", [
+    "Пароль Яндекс.Диска теперь zx81lk22pq77", "token-watch: Qwerty1234",
+    "Ключ API Яндекс.Метрики сменили, новый a1b2c3d4e5f6g7h8",
+    # the Codex review of #40: a value assigned after a file's name, a short hexadecimal password after any other word
+    "token-check.py: Qwerty1234", "password-wifi.txt: Qwerty1234", "password-wifi.txt = Qwerty1234",
+    "Пароль Яндекс.Диска теперь a1b2c3d4e5f", "Ключ API Яндекс.Метрики 3e12ffa9c0b1",
+])
 def test_a_key_beside_them_is_still_refused(text):
-    assert screen._fact_problem(text) and screen._recall_problem(text)
+    assert screen._fact_problem(text) and screen._recall_problem(text) and not screen._sendable(text)
