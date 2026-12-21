@@ -38,7 +38,9 @@ CHILD = textwrap.dedent("""
     threads = None
     if libs:
         lib = ctypes.CDLL(libs[0])
-        get = getattr(lib, "scipy_openblas_get_num_threads64_", None) or getattr(lib, "openblas_get_num_threads")
+        # numpy 2 wheels prefix the name, 64-bit-integer builds (numpy 1.26 too) add a suffix (review of PR #4)
+        get = next(f for f in (getattr(lib, p + "openblas_get_num_threads" + s, None)
+                               for p in ("scipy_", "") for s in ("64_", "")) if f)
         threads = get()
     print(json.dumps({"blas": blas, "libs": libs, "cpus": cpus, "threads": threads,
                       "env": os.environ.get("OPENBLAS_NUM_THREADS")}))
