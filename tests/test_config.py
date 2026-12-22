@@ -97,3 +97,9 @@ def test_global_scope_ignores_the_project(home, tmp_path):
 def test_a_negative_budget_is_refused(home):
     _write(home, 'prefetch_max_tokens = -5\n')
     assert any("prefetch_max_tokens" in p for p in config.load().problems)
+
+
+@pytest.mark.parametrize("value", ["-1", "0.5", "true", '"many"'])
+def test_a_line_length_that_is_none_is_refused(home, value):
+    _write(home, f"prefetch_line_chars = {value}\n")
+    assert any("prefetch_line_chars" in p for p in config.load().problems)
