@@ -662,3 +662,18 @@ def test_an_end_of_a_fact_ended_at_another_version_is_not_already(tools, rcv):
     call(tools, "memory_end", fact_id=fact)
     answer = rcv.apply(op(rcv, "end", fact, expect=agreed, valid_to=tools.store.today(), valid_to_exact=True))
     assert answer["result"] == "changed_since"
+
+
+def test_a_revert_does_not_bring_a_forgotten_text_back(tools, rcv):
+    """The text a fact had before was said again here as another fact, and the person forgot that one: the source's
+    revert would make it current again. The person's forget stands, as for an add or a change of that text."""
+    fact = call(tools, "memory_add", content=TEXT, origin="said")["fact_id"]
+    first = expect_of(tools.store, fact)["version_id"]
+    call(tools, "memory_change", fact_id=fact, content=TEXT_2, origin="said")
+    again = tools.store.add_fact(TEXT)
+    call(tools, "memory_forget", fact_id=again)
+    assert tools.store.forgotten_match(TEXT) is not None
+    answer = rcv.apply(op(rcv, "revert", fact, expect=expect_of(tools.store, fact), restore_of=first))
+    assert answer["result"] == "forgotten_here"
+    assert rows(tools.store, "SELECT content FROM facts") == [{"content": TEXT_2}]
+    assert rcv.receipt(answer["op_id"])["result"] == "forgotten_here"
