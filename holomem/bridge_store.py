@@ -880,7 +880,8 @@ class Receiver:
     def _revert(self, op: dict) -> tuple:
         """The target's own revert (revert_fact). The version it would make current — the ended head for an undone
         end, the one the current version replaced otherwise — must be `restore_of` (`changed_since`); the text it
-        brings back, its tags and category pass the screen (`screened`) and is no other current fact's (`exists`)."""
+        brings back was not forgotten here (`forgotten_here`), is no other current fact's (`exists`), and passes the
+        screen with its tags and category (`screened`)."""
         from .engine.screen import _labels_problem
         from .tools import _PERSON, write_problem
 
@@ -897,6 +898,8 @@ class Receiver:
         if back is None or int(back["version_id"]) != int(op["restore_of"]):
             return "changed_since", target, before
         if fact is None or back["status"] != "ended":  # a text becomes current again (not: a resume undone)
+            if store.forgotten_match(back["content"]) is not None:  # said again here as another fact, and forgotten
+                return "forgotten_here", target, before
             if store._one("SELECT 1 FROM facts WHERE content = ? AND fact_id != ?", (back["content"], target)):
                 return "exists", target, before
             if write_problem(back["content"], (back["src_origin"] or None) in _PERSON) or _labels_problem(
