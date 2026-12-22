@@ -87,6 +87,10 @@ only uv; it serves Claude Code alone and brings no `holomem` command of its own.
 uv tool install git+https://github.com/itpartypattaya/holographic-memory
 ```
 
+**Install from GitHub only.** This project is not on PyPI: `holographic-memory` and `holomem` there are other authors'
+packages, so `pip install holographic-memory` installs something else. For the same reason `uv tool list --outdated` may
+offer a newer version that is not ours; ignore it.
+
 That puts `holomem` on your PATH (`uv tool update-shell` if it is not). Then, for each agent:
 
 ```bash
