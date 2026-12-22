@@ -144,6 +144,33 @@ def test_the_budget_leaves_lines_out_whole(home):
     assert "blue green switch" in text and "careful steps" not in text
 
 
+_RULE_TAIL = ("push or open pull requests. This applies to every repository of the team, to scheduled jobs and to interactive "
+              "sessions alike, whoever asks for it, until the owner says in writing that the freeze is over and the usual "
+              "review rules apply again to all branches.")
+
+
+def test_a_long_rule_reaches_the_agent_with_its_end_not_only_its_shorter_sibling(home):
+    """hermes-plugin-holographic#251: of two rules one word apart (296 / 303 characters) the asked one was cut before
+    its answer at 300, and the shorter one was whole."""
+    shorter = f"Do not edit, commit, {_RULE_TAIL} Marker: ALPHA7."
+    asked = f"Do not edit, stage, commit, {_RULE_TAIL} Marker: BRAVO9."
+    assert len(shorter) <= 300 < len(asked)
+    seed(home, [(shorter, []), (asked, [])])
+    text = context(hook(home, "user-prompt", prompt(
+        "Which marker goes with the rule: do not edit, stage, commit, push or open pull requests?")))
+    assert asked in text and shorter in text
+
+
+@pytest.mark.parametrize("setting, length, whole", [
+    ("", 600, True), ("", 601, False), ("prefetch_line_chars = 300\n", 301, False), ("prefetch_line_chars = 0\n", 990, True)])
+def test_a_line_is_cut_where_the_setting_says(home, setting, length, whole):
+    fact = ("The billing service deploys to the staging server. " + "Then the next careful step runs. " * 40)[:length - 1] + "."
+    seed(home, [(fact, [])], setting)
+    text = context(hook(home, "user-prompt", prompt("How does the billing service deploy?")))
+    cap = 300 if setting else 600
+    assert (fact if whole else fact[:cap - 1] + "…") in text.splitlines()[1]
+
+
 def test_broken_settings_print_nothing_and_the_session_block_names_the_key(home):
     seed(home, [("The billing service deploys to the staging server with systemd", [])],
          'min_trust_threshold = "sk-live-0123456789"\n')

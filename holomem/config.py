@@ -33,6 +33,8 @@ _KEYS: dict[str, tuple] = {
     "prefetch_min_coverage": (0.3, "float", (0.0, 1.0)),
     "prefetch_repeat_turns": (6, "int", (0, 10000)),
     "prefetch_max_tokens": (0, "int", (0, 1000000)),
+    # a fixed 300 before 0.19.0 cut a rule before its answer (hermes-plugin-holographic#251)
+    "prefetch_line_chars": (600, "int", (0, 1000000)),
     "prefetch_max_facts": (5, "int", (1, 20)),
     "recall_source": ("off", "str", {"off", "short"}),
     "auto_extract": (False, "bool", None),
@@ -82,6 +84,7 @@ class Config:
     prefetch_min_coverage: float = 0.3
     prefetch_repeat_turns: int = 6
     prefetch_max_tokens: int = 0
+    prefetch_line_chars: int = 600
     prefetch_max_facts: int = 5
     recall_source: str = "off"
     auto_extract: bool = False

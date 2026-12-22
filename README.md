@@ -511,6 +511,7 @@ Models: `jina-reranker-v2-base-multilingual` (CC BY-NC 4.0: fine for personal me
 | `prefetch_repeat_turns` | `6` | turns before the same fact is recalled again in a session |
 | `prefetch_max_facts` | `5` | facts recalled by words before a turn (plus up to two by a name, and by meaning) |
 | `prefetch_max_tokens` | `0` | a budget for the recalled block; a line that does not fit is left out whole |
+| `prefetch_line_chars` | `600` | how many characters of a fact its recalled line shows; a longer one is cut and ends in "…" (`memory_search` returns it whole). `0`: never cut. A fixed 300 before 0.19.0; with a small `prefetch_max_tokens` a long fact that used to go in cut may now be left out |
 | `recall_source` | `off` | `short`: each recalled line says when, by which agent and whether in this project |
 | `min_trust_threshold` | `0.3` | facts below this trust are not recalled |
 | `default_trust`, `hrr_dim`, `hrr_weight`, `temporal_decay_half_life` | `0.5`, `1024`, `0.3`, `0` | the trust a new fact starts at; the size and weight of HRR vectors; days for a fact's score to halve (0: no decay) |
