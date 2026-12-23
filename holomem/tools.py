@@ -26,6 +26,8 @@ logger = logging.getLogger("holomem")
 
 _KW_MARK = "keywords: "  # the marker: keywords live in the indexed tags column after it
 _MAX_KEYWORDS, _MAX_KEYWORD_CHARS, _MAX_LIMIT = 12, 40, 100
+# What a fact's row holds for the search and the ranking, not for the agent (Tools._shown)
+_INTERNAL = frozenset(("retrieval_count", "helpful_count", "fts_rank", "score", "similarity", "created_at"))
 _EXPORT_LIMIT, _EXPORT_MAX = 100, 1000  # memory_export: a page of facts, not a search answer
 
 _ID = {"type": "integer", "description": "The fact id (#id in recalled lines and results)."}
@@ -34,8 +36,14 @@ _ENTITIES = {"type": "array", "items": {"type": "string"},
                             "facts in any word form link to it."}
 _KEYWORDS = {"type": "array", "items": {"type": "string"},
              "description": "Up to 12 words a person might ask with that the text does not contain (synonyms, other "
-                            "roots, translations), each up to 40 characters; the answer's keywords_dropped names "
+                            "roots, translations), each up to 40 characters. Among them 2-3 short phrases for the "
+                            "tasks the fact will be needed in, as the person would say them, in their language "
+                            "(\"commit this\" for a rule about commit messages). The answer's keywords_dropped names "
                             "any not kept. Never shown in recall."}
+# In the tools that write a text: a fact that tells its own past ("no longer coffee") brings the old state back into
+# recall, and the store has that state already, as a version (2026-12-23)
+_TRUE_NOW = (" The text says what is true now, not how it changed (\"drinks tea\", not \"drinks tea, no longer "
+             "coffee\"): the store keeps the history. A ban, or an end people still ask about, is itself the fact.")
 _DAY = {"type": "string", "description": "YYYY-MM-DD, 'today' or 'yesterday'."}
 _DAY_KEYS = ("valid_from", "valid_to", "as_of")  # the arguments that take _DAY (Tools._days)
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": _MAX_LIMIT}
@@ -55,7 +63,8 @@ _PERSON = ("said", "confirmed")
 
 SCHEMAS = [
     {"name": "memory_add", "description": "Store a durable fact as one short standalone sentence (local store). The "
-     "answer lists similar facts and possible conflicts: if one changed into this, use memory_change on it instead.",
+     "answer lists similar facts and possible conflicts: if one changed into this, use memory_change on it instead."
+     + _TRUE_NOW,
      "inputSchema": {"type": "object", "properties": {
          "content": {"type": "string"}, "category": {"type": "string",
                                                      "enum": ["user_pref", "project", "tool", "general"]},
@@ -76,14 +85,14 @@ SCHEMAS = [
                                                       "limit": {"type": "integer", "minimum": 1, "maximum": _MAX_LIMIT}},
                      "required": ["entity"]}},
     {"name": "memory_change", "description": "The fact changed in the world: the new text becomes current, the old "
-     "one is kept as history. The old text's keywords go unless given again (the answer names them).",
+     "one is kept as history. The old text's keywords go unless given again (the answer names them)." + _TRUE_NOW,
      "inputSchema": {"type": "object", "properties": {"fact_id": _ID, "content": {"type": "string"},
                                                       "valid_from": _DAY, "entities": _ENTITIES, "keywords": _KEYWORDS,
                                                       "origin": _ORIGIN, "expect": _EXPECT, "resume": _RESUME},
                      "required": ["fact_id", "content"]}},
     {"name": "memory_correct", "description": "The fact was wrong: the right text (and/or start date) replaces it; the "
      "wrong one never comes back as the past. Keywords given replace the fact's; without them it keeps its own. "
-     "Without an origin it keeps the fact's.",
+     "Without an origin it keeps the fact's." + _TRUE_NOW,
      "inputSchema": {"type": "object", "properties": {"fact_id": _ID, "content": {"type": "string"},
                                                       "valid_from": _DAY, "entities": _ENTITIES, "keywords": _KEYWORDS,
                                                       "origin": _ORIGIN, "expect": _EXPECT},
@@ -719,6 +728,18 @@ class Tools:
 
     # -- reads -----------------------------------------------------------------------------------------------------
 
+    def _shown(self, facts: list[dict]) -> list[dict]:
+        """The rows of a reading tool without what only the search and the ranking use (_INTERNAL): every row enters
+        the conversation's context. The keywords stay ("tags"), as memory_update replaces them and memory_change drops
+        them; so does one date, the day the fact was last written, in the store's timezone (2026-12-23)."""
+        rows = []
+        for fact in facts:
+            row = {k: v for k, v in fact.items() if k not in _INTERNAL and not (k == "tags" and not v)}
+            if row.get("updated_at"):
+                row["updated_at"] = self.store._local_day(row["updated_at"])
+            rows.append(row)
+        return rows
+
     def _with_origins(self, facts: list[dict]) -> list[dict]:
         origins = self.store.origins([f["fact_id"] for f in facts])
         for fact in facts:
@@ -741,7 +762,9 @@ class Tools:
             day = parse_day(a["as_of"], field="as_of", today=self.store.today())
             found = dict(self.retriever.search_as_of(query, day, category=a.get("category"), min_trust=floor,
                                                      limit=_limit(a)))
-            found["count"] = len(found.get("results", []))
+            found["results"] = self._shown(found.get("results", []))
+            found["undetermined"] = self._shown(found.get("undetermined", []))
+            found["count"] = len(found["results"])
             return found
         limit, meaning = _limit(a), self.memory.meaning_of(query, before_turn=False)
         results = list(self.retriever.search(query, category=category, min_trust=floor, limit=limit, meaning=meaning))
@@ -767,7 +790,7 @@ class Tools:
                     fact["match"] = "meaning"
                     results.append(fact)
         results = self._with_origins(results)
-        answer: dict = {"results": results, "count": len(results)}
+        answer: dict = {"results": self._shown(results), "count": len(results)}
         attempt = journal.record(self.memory, self.state, self.ctx, "search", results, trace)  # also when empty
         if attempt:
             answer["memory_attempt"] = attempt
@@ -796,11 +819,12 @@ class Tools:
     def memory_probe(self, a: dict) -> dict:
         results = self._with_origins(list(self.retriever.probe(a["entity"], limit=_limit(a),
                                                                 min_trust=self.cfg.min_trust_threshold)))
-        return {"results": results, "count": len(results)}
+        return {"results": self._shown(results), "count": len(results)}
 
     def memory_related(self, a: dict) -> dict:
-        results = list(self.retriever.related(a["entity"], limit=_limit(a), min_trust=self.cfg.min_trust_threshold))
-        return {"results": results, "count": len(results)}
+        results = self._with_origins(list(self.retriever.related(a["entity"], limit=_limit(a),
+                                                                  min_trust=self.cfg.min_trust_threshold)))
+        return {"results": self._shown(results), "count": len(results)}
 
     def memory_reason(self, a: dict) -> dict:
         names = _entities(a)
@@ -808,7 +832,7 @@ class Tools:
             raise Refusal("memory_reason needs 'entities': the names to join")
         results = self._with_origins(list(self.retriever.reason(names, category=a.get("category"), limit=_limit(a),
                                                                 min_trust=self.cfg.min_trust_threshold)))
-        return {"results": results, "count": len(results)}
+        return {"results": self._shown(results), "count": len(results)}
 
     def memory_enrich(self, a: dict) -> dict:
         facts = [{"fact_id": r["fact_id"], "content": r["content"]}
@@ -816,7 +840,8 @@ class Tools:
         result: dict = {"facts": facts, "count": len(facts)}
         if facts:
             result["hint"] = ("Give each 3-8 keywords with memory_update {fact_id, keywords}: synonyms, other roots and "
-                              "translations someone might ask with.")
+                              "translations someone might ask with, and 2-3 short phrases for the tasks it is needed "
+                              "in.")
         return result
 
     def memory_review(self, a: dict) -> dict:
@@ -919,7 +944,7 @@ class Tools:
         facts = self.store.list_facts(category=a.get("category"), min_trust=float(a.get("min_trust", 0.0)),
                                       limit=_limit(a, 50))
         facts = self._with_origins(list(facts))
-        return {"results": facts, "count": len(facts)}
+        return {"results": self._shown(facts), "count": len(facts)}
 
     def memory_export(self, a: dict) -> dict:
         from .export import TOOL_CHARS, render

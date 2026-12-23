@@ -102,8 +102,10 @@ def _facts(count: int) -> str:
     return f"{count} fact" if count == 1 else f"{count} facts"
 
 
+OPENAI_URL, OPENAI_KEY = "https://api.openai.com/v1", "OPENAI_API_KEY"
 _RE_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
-_RE_KEY_PREFIX = re.compile(r"(?:sk|pk|rk)[-_]|AIza|gh[pousr]_|github_pat_|xox[abprs]-|glpat-|AKIA[0-9A-Z]{8}")
+_RE_KEY_PREFIX = re.compile(r"(?:sk|pk|rk)[-_]|AIza|gh[pousr]_|github_pat_|xox[abprs]-|glpat-|AKIA[0-9A-Z]{8}"
+                            r"|(?:hf|npm)_[A-Za-z0-9]{20,}")
 
 
 def text_hash(text: str) -> str:
@@ -135,6 +137,15 @@ def _number(config: dict, key: str, default, low, high, kind=float):
     return clamped
 
 
+def _is_openai(url: str) -> bool:
+    """https://api.openai.com itself: the one address OPENAI_API_KEY belongs to without being named for it."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        return parts.scheme == "https" and parts.hostname == "api.openai.com" and parts.port in (None, 443)
+    except ValueError:
+        return False
+
+
 class Settings:
     """The config's embedding_* keys, validated (see README, "Search by meaning")."""
 
@@ -142,9 +153,11 @@ class Settings:
                  "catch_up")
 
     def __init__(self, config: dict):
-        self.url = str(config.get("embedding_url") or "https://api.openai.com/v1").strip()
+        self.url = str(config.get("embedding_url") or OPENAI_URL).strip()
         self.model = str(config.get("embedding_model") or "text-embedding-3-small").strip()
-        self.key_env = str(config.get("embedding_key_env") or "OPENAI_API_KEY").strip()
+        # "" when no variable is named and the address is not OpenAI's: no key is sent then. The OpenAI key used to go
+        # to whatever embedding_url named, a local server on plain http too (2026-12-23)
+        self.key_env = str(config.get("embedding_key_env") or "").strip() or (OPENAI_KEY if _is_openai(self.url) else "")
         self.dimensions = _number(config, "embedding_dimensions", None, 1, 65536, int)
         # under the 8 s a turn's recall may take (hook_deadline_seconds), with room for the words
         self.timeout = _number(config, "embedding_timeout", 3.0, 0.5, 6.0)
@@ -201,8 +214,11 @@ def _endpoint(url: str) -> tuple[str | None, bool, str]:
     try:
         parts = urllib.parse.urlsplit(url)
         host = (parts.hostname or "").lower()
+        parts.port  # noqa: B018 - raises ValueError when it is no port number
     except ValueError:
         return None, False, "embedding_url is not a valid address"
+    if "@" in parts.netloc:
+        return None, False, "embedding_url must not carry a user name or a password"
     if parts.scheme not in ("https", "http") or not host:
         return None, False, "embedding_url is not an http(s) address"
     local = _local(host)
@@ -342,6 +358,9 @@ class Embedder:
             return "embedding_key_env must be the name of an environment variable, not the key itself"
         key = self._key()
         if not key and not self._local:
+            if not name:
+                return (f"embedding_key_env is not set: name the variable that holds this address's key ({OPENAI_KEY} "
+                        "goes by itself only to https://api.openai.com)")
             return f"{self.settings.key_env} is not set"
         if any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in key):
             return f"the value of {self.settings.key_env} has a space or a control character inside"

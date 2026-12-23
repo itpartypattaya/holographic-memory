@@ -290,7 +290,7 @@ Questions and problems: [issues](https://github.com/itpartypattaya/holographic-m
 
 | Tool | What it does |
 |------|--------------|
-| `memory_add` | store one short standalone sentence; `entities` for one-word names, `keywords` for words someone might ask with (up to 12 of 40 characters; `keywords_dropped` in the answer names any not kept, here and in change, merge and update; a text already stored, merged or past keeps none it did not have), `origin` said / confirmed / inferred. The answer lists similar facts and possible conflicts, and `forgotten_before` when the text was forgotten earlier (it is stored: the person may have asked to remember it again) |
+| `memory_add` | store one short standalone sentence that says what is true now (the history is kept apart); `entities` for one-word names, `keywords` for words someone might ask with and short phrases for the tasks the fact is needed in (up to 12 of 40 characters; `keywords_dropped` in the answer names any not kept, here and in change, merge and update; a text already stored, merged or past keeps none it did not have), `origin` said / confirmed / inferred. The answer lists similar facts and possible conflicts, and `forgotten_before` when the text was forgotten earlier (it is stored: the person may have asked to remember it again) |
 | `memory_search` | find facts by words in any word form and language; `as_of` for what held on a day; with search by meaning, also by meaning (`match: "meaning"`); with rescoring, in its order |
 | `memory_probe` / `memory_related` | everything about a person or thing / facts structurally related to it (HRR) |
 | `memory_reason` | facts that involve all of the named people or things |
@@ -307,6 +307,11 @@ Questions and problems: [issues](https://github.com/itpartypattaya/holographic-m
 | `memory_export` | the store as one Markdown page for a review ([below](#export)); `category`, `min_trust`, `limit` (default 100, at most 1000) |
 | `memory_feedback` | a recalled fact was helpful or unhelpful (moves trust), or the person confirmed it |
 | `memory_experience` | only with `experience = true`: the [task-outcome journal](#task-outcome-journal) — `recent`, `explain` an attempt, record an `outcome` |
+
+A fact in the answers of `memory_search`, `memory_probe`, `memory_related`, `memory_reason` and `memory_list` holds its
+id, text, category and trust, its origin, confirmations and keywords (`tags`) when it has them, `match` when it was
+found by meaning, and the day it was last written (`updated_at`), not the counters and scores the search works with: the order says the rank. A search `as_of` a day gives
+the version that held then and its dates.
 
 `memory_recall` is also listed: it is what `--recall mcp` calls before each prompt, not a tool for conversation.
 
@@ -416,7 +421,7 @@ nor a fact recall would refuse to show.
 embeddings = true
 embedding_url = "https://api.openai.com/v1"      # any OpenAI-compatible embeddings API
 embedding_model = "text-embedding-3-small"
-embedding_key_env = "OPENAI_API_KEY"             # the NAME of the variable, never the key
+# embedding_key_env = "GEMINI_API_KEY"           # for an address other than OpenAI's: the NAME of the variable, never the key
 ```
 
 ```bash
@@ -426,8 +431,13 @@ OPENAI_API_KEY=sk-...
 
 The key can live in `~/.holographic/.env` rather than in your session's environment, where every other program that
 knows the variable's name would pick it up (Codex among them). As a Claude Code plugin, the key is the plugin's option
-instead (see [the plugin](#or-as-a-claude-code-plugin)); `embedding_key_env` and the `.env` file are not read then. A local server (Ollama, llama-server, LM Studio) at a
-`localhost` or private address needs no key and may use plain `http`.
+instead (see [the plugin](#or-as-a-claude-code-plugin)); `embedding_key_env` and the `.env` file are not read then.
+
+`OPENAI_API_KEY` goes by itself only to `https://api.openai.com`. For any other `https` address name the variable that
+holds its key in `embedding_key_env`; until you do, search by meaning stays off, recall goes on by words, and
+`holomem status` says what to set. A local server (Ollama, llama-server, LM Studio) at a `localhost` or private address
+needs no key and may use plain `http`; if yours asks for one, name its variable too, and it is sent there. An address
+with a user name or a password in it (`https://user:password@…`) is refused; a query (`?deployment=…`) is fine.
 
 Vectors are made in the background by the MCP server: when a session starts, right after each write, and every five
 minutes for facts other sessions stored. `holomem embed` makes all missing ones at once (after an import, say). With
@@ -446,7 +456,7 @@ messages are recalled as short ones are.
 | Key | Default | What it does |
 |-----|---------|--------------|
 | `embeddings` | `false` | search by meaning on |
-| `embedding_url`, `embedding_model`, `embedding_key_env` | OpenAI, `text-embedding-3-small`, `OPENAI_API_KEY` | the endpoint, the model, the name of the key's variable |
+| `embedding_url`, `embedding_model`, `embedding_key_env` | OpenAI, `text-embedding-3-small`, `OPENAI_API_KEY` for `https://api.openai.com` and none for another address | the endpoint, the model, the name of the key's variable |
 | `embedding_dimensions` | none | shorter vectors, only for a model that can make them (OpenAI's `text-embedding-3-*`) |
 | `embedding_timeout` | `3` | seconds a request may take (0.5 to 6) |
 | `embedding_prefetch_facts` | `1` | facts recalled before a message on meaning alone (0 to 3) |
