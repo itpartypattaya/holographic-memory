@@ -909,14 +909,25 @@ _RE_DONE_TO = re.compile(r"(?:сброс|смен|поменя|забыл|вос
                          re.IGNORECASE)
 
 # What a sentence goes on to after an account's or a project's name: what became of its password, who has it, where it is. Any other
-# word may follow the password itself, «Пароль сервера Summer2024 работает» (2026-12-23)
+# word may follow the password itself, «Пароль сервера Summer2024 работает», «… меня устраивает», and what one is asked to do with
+# it does: «… сохрани», «… отправь Лене», «… записать» (2026-12-23)
 _RE_GOES_ON = re.compile(
-    r"[\"'`»”]?[ \t]{1,3}(?:[—–-][ \t]{1,3})?(?:(?:уже|ещ[её]|снова|опять|давно|недавно|вчера|сегодня|завтра|скоро|не|был[аои]?|будет"
-    r"|будут|(?:нужно|надо|пора)(?:[ \t]{1,3}[^\W\d_]{1,24})?"
-    r"|нельзя|можно|следует|is|was|were|has|have|had|been|be|not|never|must|needs?|should|will|got|to|just|already|only|now|still)[ \t]{1,3}){0,4}"
-    r"(?:(?:сбро|сбра|смен|помен|меня[лтюй]|измен|обнов|перевыпу|отозва|отзыва|истек|ист[её]к|просроч|забы|утер|потер|восстан|украл|украд|удал|хран|леж|запис"
-    r"|зна[ею]|извест|выда|получ|передал)\w*|у|есть|(?:reset|chang|updat|rotat|renew|reissu|revok|expir|forgot|lost|leak|stolen|remov|delet|stor|kept"
-    r"|keep|known|knows|written|recover|issued)\w*)(?!\w)", re.IGNORECASE)
+    r"[\"'`»”]?[ \t]{1,3}(?:[—–-][ \t]{1,3})?"
+    # words on the way there
+    r"(?:(?:уже|ещ[её]|снова|опять|давно|недавно|вчера|сегодня|завтра|скоро|не|никто|нигде|больше|так|и|был[аои]?|будет|будут|долж\w{2,3}"
+    r"|(?:нужно|надо|пора)(?:[ \t]{1,3}[^\W\d_]{1,24})?|нельзя|можно|следует"
+    r"|is|was|were|has|have|had|been|be|not|never|must|needs?|should|will|got|to|just|already|only|now|still)[ \t]{1,3}){0,4}(?:"
+    r"(?!(?:со)?храни(?:те|ть)?(?!\w)|запис(?:ать|ывай)|отправ(?:ь|ить|ляй)|переда(?:й|ть|вай)|выда(?:й|ть)|удали(?:те)?(?!\w))"
+    # what was done to it or became of it
+    r"(?:сбро|сбра|смен|помен|меня[^\W\d_]|измен|обнов|продл|ротир|перевыпу|отозва|отзыва|ист[её][кч]|просроч|недейств|скомпром|заблок|отключ|восстан"
+    r"|забы|утер|потер|ут[её]к|украл|украд|удал|сгенер|придум|требу|наш[её]?л|перенес|перенёс"
+    # who has it, where it is
+    r"|зна[ею]|помн[ия]|извест|выда|получ|переда|отправ|спрос|хран|леж|наход|запис|указан|пропис|сохран|спрят)\w*"
+    r"|у|есть[ \t]{1,3}(?:только[ \t]{1,3})?у|теперь[ \t]{1,3}друг\w{2,3}|(?:в|на)[ \t]{1,3}(?:сейф|менеджер|хранилищ|файл|блокнот|бумаж|стикер|заметк|keepass|bitwarden|1password|vault)\w*"
+    r"|[^\W\d_]{1,24}[ \t]{1,3}(?:поменя|смени|сброси|обнови|измени)л[аи]?"  # «Марк поменял»
+    r"|(?<=не[ \t])нуж(?:ен|на|ны|но)"
+    r"|(?:reset|chang|updat|rotat|renew|reissu|revok|expir|forgot|lost|leak|stolen|remov|delet|stor|kept|keep|known|knows|written|recover|issued)\w*"
+    r")(?!\w)", re.IGNORECASE)
 
 
 def _names_something_else(m: re.Match) -> bool:
