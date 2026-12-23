@@ -126,6 +126,7 @@ class Memory:
         from .engine.store import MemoryStore
 
         self.cfg, self.path = cfg, db_path
+        self.warmed = False  # recall did the words' part of a message here once (recall.warm_up)
         self.journal_error = ""  # the last receipt failure, by kind (memory_experience recent)
         # dates in this machine's timezone ("today", recorded_on): without it they were UTC, and from midnight to 07:00
         # at UTC+7 "today" was yesterday (2026-10-31)
@@ -153,11 +154,11 @@ class Memory:
     def close(self) -> None:
         self.store.close()
 
-    def meaning_of(self, query: str, *, before_turn: bool, whole: str | None = None):
+    def meaning_of(self, query: str, *, before_turn: bool, whole: str | None = None, meanwhile=None):
         """How close each fact with a vector is to *query* (engine Meaning), or None: off, unusable, a message not worth
         a call or holding a credential, no fact vector yet. *whole*: the message *query* was cut from — it is what is
         screened, so a key past the cut still keeps the message from the endpoint. One request at most, within
-        embedding_timeout; any failure is None."""
+        embedding_timeout; any failure is None. *meanwhile*: called while the endpoint is asked, if it is."""
         from .engine import embeddings
         from .engine.screen import _secret_in
 
@@ -168,7 +169,7 @@ class Memory:
             tag = self.embedding.tag
             if not self.embedder.usable() or not self.retriever.vector_index(tag).ready():
                 return None
-            vector = self.embedder.query(query)
+            vector = self.embedder.query(query, meanwhile)
             return self.retriever.meaning(vector, tag, self.embedding.weight) if vector is not None else None
         except Exception as exc:  # noqa: BLE001 - named by kind: a message may quote a fact
             logger.warning("holomem: search by meaning skipped (%s)", type(exc).__name__)

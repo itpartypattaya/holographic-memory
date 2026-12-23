@@ -110,6 +110,10 @@ SECRETS = [
     "The password of the server Summer2024 with a capital letter",
     "Ключ проекта Bluebird2024Phoenix", "Ключ шифрования проекта Bluebird2024Phoenix", "Ключ проекта: Bluebird2024Phoenix",
     "Ключ шифрования проекта Bluebird2024Phoenix подходит", "Ключ доступа к проекту Bluebird2024Phoenix",
+    # the key is given outright, whatever the sentence goes on to (Codex review of agent-dreaming#48)
+    "Ключ шифрования проекта: Bluebird2024Phoenix хранится в сейфе", "Ключ проекта: Bluebird2024Phoenix нужно сменить",
+    "Ключ проекта = Bluebird2024Phoenix хранится у Марка", "Ключ шифрования проекта — Bluebird2024Phoenix лежит в сейфе",
+    "Ключ проекта это Bluebird2024Phoenix, хранится у Веры", "Ключ проекта это Bluebird2024Phoenix хранится у Веры",
     "Secret for the project Bluebird2024Phoenix", "Secret project key Bluebird2024Phoenix", "Secret of the project Bluebird2024Phoenix",
 ]
 ORDERS = [

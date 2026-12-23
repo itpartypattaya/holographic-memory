@@ -277,6 +277,12 @@ class FactRetriever:
         if self._unkept and self.store.put_analyses(list(self._unkept.values())):
             self._unkept.clear()
 
+    def fill_analyses(self) -> None:
+        """Every current fact's analysis made and kept, for the hooks' processes: after an update of the rules the first
+        message made them all, in the seconds it had for its answer. Next to nothing when they are there."""
+        self._texts()
+        self.keep_analyses()
+
     def _atom(self, word: str):
         return hrr.encode_atom(word, self.hrr_dim)
 

@@ -124,6 +124,7 @@ class Server:
                 memory = tools.memory if tools is not None else None
                 if memory is None or memory.embedder is None:
                     return
+                self._fill_analyses(memory)
                 memory.catch_up(_CATCH_UP_SECONDS, lock=self.lock, stop=self._stop)
                 with self.lock:
                     if self._stop.is_set():
@@ -134,6 +135,16 @@ class Server:
             if not again:
                 self._wake.wait(_CATCH_UP_EVERY)
             self._wake.clear()
+
+    def _fill_analyses(self, memory) -> None:
+        """What a hook's process reads of the facts (engine analyses.py), before one needs it. Failing, it costs that hook
+        some seconds, never the vectors."""
+        try:
+            with self.lock:
+                if not self._stop.is_set():
+                    memory.retriever.fill_analyses()
+        except Exception as exc:  # noqa: BLE001 - named by kind; the next wake tries again
+            logger.warning("holomem: the facts' analyses were not kept (%s)", type(exc).__name__)
 
     def close(self) -> None:
         self._stop.set()

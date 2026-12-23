@@ -560,8 +560,9 @@ rescoring off, and exit code 0; the reason, by its kind only, goes to `~/.hologr
 about 1.2 s of processor time on a 2020 laptop, with 350 facts as with 2,000, most of it starting Python, numpy and
 the secrets filter, plus one embeddings request when search by meaning is on; the MCP server keeps the store open, so
 tool calls take milliseconds after the first. The store keeps the word analysis of each fact beside it, so a new
-process does not make it again; the first prompts after an update of holomem make it anew and take a few seconds
-longer. It goes with the fact when the fact is forgotten or its text changes, and is not kept for a text that looks
+process does not make it again. After an update of holomem it is made anew: by the MCP server when it starts, with
+search by meaning on, or by the first prompts, which then take a few seconds longer. While the embeddings endpoint
+answers, a hook does the rest of its own work. The analysis goes with the fact when the fact is forgotten or its text changes, and is not kept for a text that looks
 like it holds a secret.
 Optional work (meaning, rescoring, the journal's receipt, `auto_extract`) takes only what the deadline leaves, so a
 slow endpoint never costs the block itself. A hook its deadline cut, or a search by meaning or rescoring call skipped

@@ -382,10 +382,10 @@ class Embedder:
     def usable(self) -> bool:
         return self.status() == "ready"
 
-    def embed(self, texts: list[str], budget: float | None = None) -> list | None:
+    def embed(self, texts: list[str], budget: float | None = None, meanwhile=None) -> list | None:
         """Vectors of *texts* (each cut to TEXT_MAX_CHARS), or None: unusable, or a request failed (logged; paused).
         *budget*: seconds the caller can still wait, for every request together (each may use all that is left);
-        None: embedding_timeout for each."""
+        None: embedding_timeout for each. *meanwhile*: called while the first request is on its way (_request)."""
         if not texts or not self.usable():
             return None
         out: list = []
@@ -394,7 +394,8 @@ class Embedder:
             left = None if deadline is None else deadline - _now()
             if left is not None and left < MIN_REQUEST_SECONDS:
                 return None
-            got = self._request([t[:TEXT_MAX_CHARS] for t in texts[start:start + BATCH]], left)
+            got = self._request([t[:TEXT_MAX_CHARS] for t in texts[start:start + BATCH]], left,
+                                meanwhile=None if start else meanwhile)
             if not isinstance(got, list):  # None, or _BUSY: our own fact request held the endpoint
                 return None
             out += got
@@ -489,14 +490,15 @@ class Embedder:
             self.last_batch = f"{_facts(len(batch))} in {took:.1f} s"
         return got
 
-    def query(self, text: str):
-        """The vector of a message, from a small cache when it was asked for a moment ago; None when unavailable."""
+    def query(self, text: str, meanwhile=None):
+        """The vector of a message, from a small cache when it was asked for a moment ago; None when unavailable.
+        *meanwhile* is called while a request is on its way (_request)."""
         key = (text or "")[:TEXT_MAX_CHARS]
         with self._lock:
             if key in self._queries:
                 self._queries.move_to_end(key)
                 return self._queries[key]
-        got = self.embed([key])
+        got = self.embed([key], meanwhile=meanwhile)
         if got is None:
             return None
         with self._lock:
@@ -557,7 +559,8 @@ class Embedder:
                                    or (given.worker.is_alive() and now - given.at <= self._grace()))
                    for given in self._abandoned)
 
-    def _request(self, batch: list[str], budget: float | None = None, fact: bool = False, timing: dict | None = None):
+    def _request(self, batch: list[str], budget: float | None = None, fact: bool = False, timing: dict | None = None,
+                 meanwhile=None):
         """One request. It runs on a daemon thread and the caller waits *budget* seconds — embedding_timeout when none
         is given (a message's vector before a turn), the remaining after-turn budget for fact vectors, which no reply
         waits for and come in batches of up to 32 — and no longer: urllib's timeout bounds each socket operation, so a
@@ -572,7 +575,8 @@ class Embedder:
         running is ours and was given up on less than _grace() ago, and fails otherwise ("an earlier request is still
         waiting"): a server that never answers is paused, and paused for longer each time, as before 0.16.3.
         *timing* gets "took", the seconds from sending to the answer, and "given", the request if it was given up on.
-        An answer ends the pause only if no failure was counted since it was sent."""
+        An answer ends the pause only if no failure was counted since it was sent.
+        *meanwhile*, work of the caller's that must not raise, is done on this thread between sending and waiting."""
         timeout = self.settings.timeout if budget is None else max(0.1, budget)
         with self._lock:
             noted = self._reap_locked()
@@ -639,7 +643,9 @@ class Embedder:
         worker = threading.Thread(target=send, name="holographic-embeddings", daemon=True)
         sent = time.perf_counter()
         worker.start()
-        worker.join(timeout)
+        if meanwhile is not None:
+            meanwhile()
+        worker.join(max(0.0, sent + timeout - time.perf_counter()))
         if timing is not None:
             timing["took"] = time.perf_counter() - sent
         alive = worker.is_alive()
