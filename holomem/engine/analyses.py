@@ -73,7 +73,8 @@ def _sources() -> bytes:
     for name in ("analyses.py", "text.py", "screen.py", "dictionaries/cjk_fold.py"):
         h.update((here / name).read_bytes().replace(b"\r\n", b"\n"))
     for part in sorted((here / "dictionaries").glob("*/*")):
-        h.update(f"{part.parent.name}/{part.name}:{part.stat().st_size};".encode())
+        if part.suffix in (".tsv", ".txt"):  # the tables (text._read_table), not Python's __pycache__
+            h.update(f"{part.parent.name}/{part.name}:{part.stat().st_size};".encode())
     if _text._STEMMERS:  # the library names no version of itself
         for part in sorted(Path(_text.snowballstemmer.__file__).parent.glob("*.py")):
             h.update(f"{part.name}:{part.stat().st_size};".encode())
