@@ -576,7 +576,10 @@ def _export_fact(store, fact_id: int, agreed: dict | None, decided: dict[str, se
         return {"fact_id": fact_id, "status": "newer_unapproved", "version_id": version_id}
     entry = {"fact_id": fact_id, "status": rev["status"], "version_id": version_id, "fingerprint": fp,
              "core_fingerprint": core, "digest": _digest(store, rev["content"])}
-    if approved:  # the text only for a revision approved itself (7.2)
+    if approved and _holds_a_secret(rev):  # stored before the screen knew it, or by another writer: approving a batch
+        # does not hand it over, and the receiver's screen would read it too late (7.2)
+        entry = {"fact_id": fact_id, "status": "screened", "version_id": version_id}
+    elif approved:  # the text only for a revision approved itself (7.2)
         entry["revision"] = rev
     elif ends_agreed:  # an end of the agreed revision: its dates, no text (5.2, T-APR-12)
         entry["valid_to"], entry["valid_to_exact"] = rev["valid_to"], rev["valid_to_exact"]
@@ -594,6 +597,13 @@ def _export_fact(store, fact_id: int, agreed: dict | None, decided: dict[str, se
 
 
 # -- apply (docs/bridge.md 8.3, 10.2) -----------------------------------------------------------------------------------
+
+def _holds_a_secret(rev: dict) -> bool:
+    """Whether a text field of the revision holds a password, a key or a token by the screen of today."""
+    from .engine.screen import _secret_in
+
+    return any(_secret_in(t) for t in (rev["content"], rev["tags"] or "", rev["category"], *rev["keywords"], *rev["entities"]))
+
 
 def _screened(rev: dict) -> bool:
     """The write screen of the plugin's own tools (memory_add / memory_change): the text, as the person's when the

@@ -143,6 +143,18 @@ def _scan_language(query: str) -> bool:
     return analysis.determined and not _SCAN_LANGUAGES.isdisjoint(analysis.langs)
 
 
+def _says_little(number: str) -> bool:
+    """A number too common to pick a fact out: of one digit or two, or a year. "443", "3.12", "8095" are not."""
+    digits = "".join(c for c in number if c.isdigit())
+    return len(digits) < 3 or bool(re.fullmatch(r"(?:19|20)\d\d", digits))
+
+
+def _names_one_thing(number: str) -> bool:
+    """A port, an order, an account: four digits and more in a row, not a year. A fact that holds it is what a message
+    of any length asks about."""
+    return bool(re.fullmatch(r"[#№]?\d{4,}", number)) and not _says_little(number)
+
+
 class _Corpus:
     """What a search runs over: the current facts, or (``as_of``) the versions that may have held on a date. *source*
     is a table or a subquery with the columns of ``facts``, *key* its row id, *fts* the FTS5 index over it."""
@@ -886,7 +898,9 @@ class FactRetriever:
 
         Coverage = IDF-weighted share of the query's informative terms the fact contains (exact word or same stem).
         Terms no fact contains are left out of the total (they cannot be matched by anything), and a matched
-        identifier (pve-01, v0.21.6) is decisive on its own. A query with no informative term ("ok, thanks",
+        identifier (pve-01, v0.21.6) is decisive on its own. A plain number (how many, when) is neither: it takes no
+        fact away and lowers no coverage, only adds to a fact that holds it, and a small one or a year brings none by
+        itself (review of 2026-12-23: "update Node to version 20" lost the rule about Node). A query with no informative term ("ok, thanks",
         "да, это так") recalls nothing, and a fact sharing one word of a longer message, a word other facts hold too
         and no name inside the sentence ("What day is today?"), is left out. Order is preserved. *rescued*, when given,
         receives the ids of the facts let in only by prefetch_clause_coverage (_clause_rescue): they come after the
@@ -914,7 +928,8 @@ class FactRetriever:
                         (char_cov >= max(0.5, min_coverage) and two):
                     gram_kept.append(f)
         terms = [t for t in query_terms(_RE_UNSEGMENTED.sub(" ", query or "")) if t.word]
-        identifiers = [t for t in terms if t.identifier]
+        numbers = {t for t in terms if t.identifier and _text.is_plain_number(t.word)}
+        identifiers = [t for t in terms if t.identifier and t not in numbers]
         if identifiers:  # "qx-vps" inside Chinese text: the character overlap must not stand in for the host
             gram_kept = [f for f in gram_kept
                          if any(t.found_in(analyze(_fact_text(f))) for t in identifiers)]
@@ -941,7 +956,11 @@ class FactRetriever:
             return gram_kept
         # A word no fact contains still says what the message is about: it counts against coverage, weighted like the
         # most common known word, so "do submarines deploy on Jupiter?" is not "about" a fact that mentions deploy.
-        total = sum(weights.values()) + len(unknown) * min(weights.values())
+        # Numbers are left out, unless there is nothing else: each counts for the facts that hold it (below).
+        if len(numbers) == len(terms):
+            numbers = set()
+        total = sum(w for t, w in weights.items() if t not in numbers) \
+            + sum(t not in numbers for t in unknown) * min(weights.values())
         # keys of the words that may be names: compared by keys, as "José" is "jose" and "Peter's" "peter" to a term
         name_keys = {k for name in _inner_capitals(query or "") for w in analyze(name).words for k in w.keys}
         held: dict = {}  # term -> facts that hold the word itself (the FTS count also takes "carpet" for "car")
@@ -973,11 +992,18 @@ class FactRetriever:
             # "Dina takes a pottery course"; in German any capitalized word; in a script without capitals, such as
             # Hebrew or Hindi, any word); a known entity's facts the message mentions come by the entity (prefetch).
             matched = [t for t, s in strength.items() if s]
-            lone = len(terms) > 1 and len(matched) == 1 and freq[matched[0]] > 1 \
-                and any(c.lower() != c.upper() for c in matched[0].word) and matched[0].keys.isdisjoint(name_keys) \
-                and held_by_others(matched[0])
-            if any(t.identifier and s for t, s in strength.items()) or fact in gram_kept or (
-                    exact and not lone and sum(weights[t] * s for t, s in strength.items()) / total >= min_coverage):
+            # Numbers count neither as words of the message ("router 99" is a message of one word) nor, small ones and
+            # years, as a shared word ("3 posts" and "3 rooms", two things of one year).
+            telling = [t for t in matched if not (t in numbers and _says_little(t.word))]
+            lone = not telling or (
+                len(terms) - len(numbers) > 1 and len(telling) == 1 and freq[telling[0]] > 1
+                and any(c.lower() != c.upper() for c in telling[0].word) and telling[0].keys.isdisjoint(name_keys)
+                and held_by_others(telling[0]))
+            held_numbers = sum(weights[t] for t in matched if t in numbers)
+            if any(t.identifier and s for t, s in strength.items() if t not in numbers or _names_one_thing(t.word)) \
+                    or fact in gram_kept or (
+                    exact and not lone
+                    and sum(weights[t] * s for t, s in strength.items()) / (total + held_numbers) >= min_coverage):
                 kept.append(fact)
             elif self.clause_coverage and exact and not grams:
                 left_out.append((fact, strength))

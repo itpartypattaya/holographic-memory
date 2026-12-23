@@ -489,11 +489,13 @@ class MemoryStore(EntityMixin, HistoryMixin, ExperienceMixin):
         self._invalidate_bank(category)
 
     def _rewrite_fact(self, fact_id: int, content: str, category, tags, *, entities=(), old_category=None,
-                      reset_trust: bool = False, trust: float | None = None, restore=None) -> None:
+                      reset_trust: bool = False, trust: float | None = None, restore=None,
+                      reset_counts: bool = False) -> None:
         """The current text of a fact changed (change / correct / revert): the row, its entity links (_relink_fact:
         names given with the new text replace the declared ones; without names those stay, but for one only the old
         text gave; *restore*: a revert's names of the version it brings back), vector and banks follow. reset_trust: a
-        changed fact starts over (default trust, no counts)."""
+        changed fact starts over (default trust, no counts); reset_counts: only the counts (a revert to another text:
+        its trust is the one it had)."""
         old = self._one("SELECT content FROM facts WHERE fact_id = ?", (fact_id,))
         sets = ["content = ?", "category = ?", "tags = ?", "updated_at = CURRENT_TIMESTAMP"]
         params: list = [content, category or "general", tags or ""]
@@ -503,6 +505,8 @@ class MemoryStore(EntityMixin, HistoryMixin, ExperienceMixin):
         elif trust is not None:
             sets.append("trust_score = ?")
             params.append(_clamp_trust(trust))
+        if reset_counts and not reset_trust:
+            sets += ["helpful_count = 0", "retrieval_count = 0"]
         try:
             self._write(f"UPDATE facts SET {', '.join(sets)} WHERE fact_id = ?", [*params, fact_id])
         except sqlite3.IntegrityError:

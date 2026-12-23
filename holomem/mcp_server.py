@@ -18,6 +18,7 @@ the journal's retention runs (also with it off), and memory_recall takes the sam
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -183,6 +184,21 @@ class Server:
             return self._ok(msg_id, {"content": [{"type": "text", "text": dumps(answer)}], "isError": is_error})
         return self._error(msg_id, -32601, f"Method not found: {method}")
 
+    @contextlib.contextmanager
+    def _memory_of(self, ctx: Context):
+        """The memory a prompt sent from *ctx*.cwd is answered from. With a store per project (scope = "project") the
+        folder may be another project's than the one this process started in: its own store then, opened for the call —
+        never the one that is open (review of 2026-12-23)."""
+        if self.cfg.database_for(ctx.cwd) == self.cfg.database_for(self.ctx.cwd):
+            yield self.memory
+            return
+        memory = open_memory(self.cfg, ctx)
+        try:
+            yield memory
+        finally:
+            if memory is not None:
+                memory.close()
+
     def _recall(self, args: dict) -> str:
         """The UserPromptSubmit hook's answer, computed in this warm process (a hook of type mcp_tool): the same gates
         and recall as ``holomem hook user-prompt``, without starting Python, numpy and the store for each prompt."""
@@ -201,14 +217,16 @@ class Server:
                     return ""
             ctx = Context(client=self.ctx.client, session_id=str(args.get("session_id") or ""),
                           cwd=str(args.get("cwd") or self.ctx.cwd), plugin=self.ctx.plugin)
-            with self.lock:
-                text = recall(self.memory, self.state, ctx, prompt, budget)
+            with self.lock, self._memory_of(ctx) as memory:
+                if memory is None:
+                    return ""
+                text = recall(memory, self.state, ctx, prompt, budget)
                 # after recall: a sentence stored now is not handed back in the same turn
                 if self.cfg.auto_extract and budget.left() >= EXTRACT_MIN_LEFT:
                     from .extract import extract
 
                     budget.step("extract")
-                    if extract(self.memory, ctx, prompt):
+                    if extract(memory, ctx, prompt):
                         self._wake.set()  # the new facts want their vectors
             return answer("user-prompt", text)
         except Exception as exc:  # noqa: BLE001 - logged by kind; the prompt goes on without memory

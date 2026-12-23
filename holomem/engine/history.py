@@ -635,6 +635,12 @@ class HistoryMixin:
                 if linked:
                     out["entities_linked"] = linked
                 return out
+            if new_text != fact["content"]:  # the last text of a copy merged into another fact: that fact says it, as for
+                said = self._merged_head(new_text, fact_id)  # a change and an edit (review of 2026-12-23)
+                if said is not None:
+                    from .store import DuplicateContentError
+
+                    raise DuplicateContentError(int(said["fact_id"]))
             source = self._with_origin(source, cur)
             new_tags = fact["tags"] if tags is None else tags
             seq = self._replace_current(fact_id, "corrected", new_text, fact["category"], new_tags,
@@ -665,7 +671,8 @@ class HistoryMixin:
             if fact is None:  # undo an end
                 if last["status"] != "ended":
                     raise NotFound(f"fact_id {fact_id} not found")
-                if self._one("SELECT 1 FROM facts WHERE content = ?", (last["content"],)):
+                if self._one("SELECT 1 FROM facts WHERE content = ?", (last["content"],)) or \
+                        self._merged_head(last["content"], fact_id) is not None:
                     raise ValueError("another current fact already says this; forget one of them instead")
                 self._screened(last, screen)
                 self._write("UPDATE fact_versions SET status = 'current', valid_to = NULL, valid_to_exact = 1, "
@@ -685,10 +692,14 @@ class HistoryMixin:
                                      "again instead)")
                 raise ValueError(f"fact #{fact_id} has a single version: nothing to revert (forget deletes it)")
             self._close_version(cur["version_id"], "corrected", trust=fact["trust_score"])
+            other_text = prev["content"] != cur["content"]
+            if other_text:  # they confirmed what it said, not what it says again (review of 2026-12-23)
+                self._drop_confirmations(fact_id)
             if prev["status"] == "ended":  # undo a resume: the fact is ended again
                 self._delete_fact_row(fact_id, fact["category"])
                 return {"fact_id": fact_id, "status": "reverted", "ended": prev["valid_to"]}
-            if self._one("SELECT 1 FROM facts WHERE content = ? AND fact_id != ?", (prev["content"], fact_id)):
+            if self._one("SELECT 1 FROM facts WHERE content = ? AND fact_id != ?", (prev["content"], fact_id)) or \
+                    (other_text and self._merged_head(prev["content"], fact_id) is not None):
                 raise ValueError("another current fact already says what the previous version said; forget one of them")
             self._screened(prev, screen)
             self._write("UPDATE fact_versions SET status = 'current', valid_to = NULL, valid_to_exact = 1, closed_at = NULL, "
@@ -698,7 +709,8 @@ class HistoryMixin:
             # The names the version had come back (version_names); a version closed before this release: names only
             # the undone text gave go with it (_relink_fact)
             self._rewrite_fact(fact_id, prev["content"], prev["category"], prev["tags"], old_category=fact["category"],
-                               trust=trust, restore=self._take_version_names(prev["version_id"], cur["version_id"]))
+                               trust=trust, reset_counts=other_text,
+                               restore=self._take_version_names(prev["version_id"], cur["version_id"]))
             return {"fact_id": fact_id, "status": "reverted", "current_version": int(prev["seq"])}
 
     @staticmethod
@@ -744,6 +756,11 @@ class HistoryMixin:
                     if head is not None and head["status"] == "ended":
                         raise EndedSince(int(bring_back), head["valid_to"])
             yield
+
+    def merged_copies(self, fact_id: int) -> dict[int, int | None]:
+        """{fact_id: version_id} of the facts merged into *fact_id*: a forget erases them with it."""
+        return {c: int(head["version_id"]) if (head := self._head_version(c)) is not None else None
+                for c in self._merge_group(fact_id)}
 
     def forget_fact(self, fact_id: int) -> dict:
         """The user asked to forget it: the fact and every version are deleted for good (see docs/history.md,
