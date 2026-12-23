@@ -26,7 +26,7 @@ import sys
 import threading
 
 from . import __version__, config, install
-from .hooks import EXTRACT_MIN_LEFT, answer
+from .hooks import EXTRACT_MIN_LEFT, answer, client_json
 from .memory import Context, open_memory
 from .recall import Budget, own_words, recall, trivial
 from .tools import NAMES, READ_ONLY, Tools, dumps, listed
@@ -153,6 +153,8 @@ class Server:
         if msg_id is None:  # a notification (initialized, cancelled): never answered
             return None
         params = message.get("params") or {}
+        if not isinstance(params, dict):
+            return self._error(msg_id, -32602, "Invalid params: an object is expected")
         if method == "initialize":
             asked = params.get("protocolVersion")
             return self._ok(msg_id, {"protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[1],
@@ -255,6 +257,16 @@ class Server:
         return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
 
 
+def _reply(server: Server, message: dict) -> dict | None:
+    """The server's answer to one message. One it cannot take is answered with an error: the session's memory tools must
+    not end with it."""
+    try:
+        return server.handle(message)
+    except Exception as exc:  # noqa: BLE001 - named by kind (a message may quote a fact)
+        logger.warning("holomem: a request failed (%s)", type(exc).__name__)
+        return Server._error(message.get("id"), -32603, f"Internal error ({type(exc).__name__})")
+
+
 def serve(client: str, stdin=None, stdout=None, *, plugin: bool = False) -> int:
     stdin = stdin or sys.stdin.buffer
     stdout = stdout or sys.stdout.buffer
@@ -269,15 +281,15 @@ def serve(client: str, stdin=None, stdout=None, *, plugin: bool = False) -> int:
             if not line:
                 continue
             try:
-                message = json.loads(line.decode("utf-8", errors="replace"))
-            except ValueError:
+                message = client_json(line)
+            except (ValueError, RecursionError):  # RecursionError: nested thousands deep
                 response = Server._error(None, -32700, "Parse error")
             else:
                 if isinstance(message, list):  # a batch (2025-03-26): answer each request in it
-                    replies = [r for r in (server.handle(m) for m in message if isinstance(m, dict)) if r]
+                    replies = [r for r in (_reply(server, m) for m in message if isinstance(m, dict)) if r]
                     response = replies or None
                 elif isinstance(message, dict):
-                    response = server.handle(message)
+                    response = _reply(server, message)
                 else:
                     response = Server._error(None, -32600, "Invalid Request")
             if response is not None:

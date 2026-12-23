@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+from pathlib import Path
 
 from . import journal
 from .memory import Context, Memory
@@ -656,6 +658,9 @@ class Tools:
             logger.warning("holomem: journal links not cleared after a forget (%s)", type(exc).__name__)
         result["hint"] = ("Deleted from the fact store with its history. If the client's own memory (CLAUDE.md, "
                           "MEMORY.md, AGENTS.md) says the same, remove it there too.")
+        if _dreams():
+            result["hint"] += (" The nightly review (agent-dreaming) may still quote it in its questions: run `dreamem "
+                               "forget-sweep`.")
         return result
 
     def memory_merge(self, a: dict) -> dict:
@@ -1005,6 +1010,12 @@ class Tools:
         settings = rescoring.settings
         return {"model": settings.model, "endpoint": rescoring.status(self.state), "top_k": settings.top_k,
                 "weight": settings.weight, "window": settings.window, "floor": settings.floor, "scale": settings.scale}
+
+
+def _dreams() -> bool:
+    """Whether agent-dreaming has made a night on this computer (its folder, as it finds it): it keeps copies of facts."""
+    home = os.environ.get("DREAMEM_HOME")
+    return ((Path(home).expanduser() if home else Path.home() / ".dreaming") / "profiles").is_dir()
 
 
 def dumps(answer: dict) -> str:
