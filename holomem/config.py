@@ -51,7 +51,8 @@ _KEYS: dict[str, tuple] = {
     "embeddings": (False, "bool", None),
     "embedding_url": ("https://api.openai.com/v1", "text", None),
     "embedding_model": ("text-embedding-3-small", "text", None),
-    "embedding_key_env": ("OPENAI_API_KEY", "text", None),
+    # unset: OPENAI_API_KEY for https://api.openai.com, no key for any other address (embeddings.Settings decides)
+    "embedding_key_env": ("", "text", None),
     "embedding_dimensions": (None, "int", (1, 65536)),
     "embedding_timeout": (3.0, "float", (0.5, 6.0)),
     "embedding_min_score": (None, "float", (-1.0, 1.0)),
@@ -97,7 +98,7 @@ class Config:
     embeddings: bool = False
     embedding_url: str = "https://api.openai.com/v1"
     embedding_model: str = "text-embedding-3-small"
-    embedding_key_env: str = "OPENAI_API_KEY"
+    embedding_key_env: str = ""
     embedding_dimensions: int | None = None
     embedding_timeout: float = 3.0
     embedding_min_score: float | None = None
