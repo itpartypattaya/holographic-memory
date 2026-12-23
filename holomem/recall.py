@@ -451,7 +451,7 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
         if rescoring is not None and rescoring.timeout(budget) < MIN_TIMEOUT:  # not a pause: the time ran short
             logger.warning("holomem: rescoring skipped, %.1f s left (%s)", budget.left(), budget.trail())
         fresh, by_meaning = off_layout(search(_CANDIDATES, "lexical_candidates"))
-    budget.step("changes")
+    budget.step("block")
     if fresh:
         # Ranking takes seconds with a slow endpoint: a fact another session forgot, ended or changed meanwhile does not
         # go into the block (review of 2026-12-23); one this session was shown before gets its line below.
@@ -471,7 +471,6 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
         used += cost
         if sum(1 for line, _, _ in changes if line) == _CHANGES:
             break
-    budget.step("block")
     if not fresh and not changes:
         return ""
     ids = [f["fact_id"] for f in fresh]
