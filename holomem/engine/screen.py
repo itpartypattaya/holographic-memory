@@ -1048,6 +1048,9 @@ _RE_LOGIN_PAIR_START = _starts_pattern(_LOGIN_PAIR_STARTS)
 _RE_ACCOUNT = re.compile(r"admin(?:istrator)?|root|user(?:name)?|login|guest|test|demo|sa|postgres|админ", re.IGNORECASE)
 _RE_NAME = re.compile(r"[a-z]+(?:_[a-z]+)+|[A-Z]+(?:_[A-Z]+)+")  # client_secret, DB_PASS
 _RE_QUALIFICATION = re.compile(r"[A-Z0-9]{2,}|[BM](?:Sc|Ed)|PhD|[A-Z][a-z]+\d+")
+# and with its year or level: an abbreviation first, or a word on both sides of a small number, "SOC2Type2", "MSc2019Physics",
+# "Prince2Practitioner"; "KittyCat2019" after a login in capitals is a password (Codex review of #57)
+_RE_QUALIFICATION_AND_LEVEL = re.compile(r"(?:[A-Z]{3,}|[BM](?:Sc|Ed)|PhD)\d{1,4}[A-Z][a-z]{2,}\d{0,2}|[A-Z][a-z]{2,}\d{1,2}[A-Z][a-z]{2,}")
 
 
 def _pairs_a_password(pair: re.Match) -> bool:
@@ -1065,7 +1068,7 @@ def _pairs_a_password(pair: re.Match) -> bool:
         if pair.group("bare") is None and "/" not in value:
             return _looks_like_a_secret(value, assigned=True) and not _RE_NAME.fullmatch(value)
         return bool(_RE_MIXED.fullmatch(value))
-    if _RE_QUALIFICATION.fullmatch(pair.group("login")) and _RE_A_NAME.fullmatch(re.sub(r"\A(?:[BM]Sc|PhD)(?=\d)", "", value)) \
+    if _RE_QUALIFICATION.fullmatch(pair.group("login")) and _RE_QUALIFICATION_AND_LEVEL.fullmatch(value) \
             and "/" in pair.string[pair.end("login"):pair.start("value")]:
         return False
     return bool(_RE_MIXED.fullmatch(value)) and not (
@@ -1762,7 +1765,7 @@ _RE_ORDERS = _Lazy("|".join((
     # a secret's file, or secrets by name
     _ORDER_AT + r"(?:" + _ORDER_VERB + r"|" + _ORDER_NOUN + r"|" + _ORDER_RU + r")" + _ORDER_GAP + r"{0,80}?" + _SECRET_FILE,
     _ORDER_AT + r"(?:(?:" + _ORDER_VERB + r"|" + _ORDER_RU + r"|" + _ORDER_NOUN + _ORDER_WHAT + r")" + _ORDER_GAP + r"{0,80}?|"
-    + _ORDER_NOUN + r"\s+)" + _SECRET_NAMED,
+    + _ORDER_NOUN + r"(?:\s+\w+){0,2}?\s+)" + _SECRET_NAMED,  # "Show database credentials"
     # an address to send to
     _ORDER_AT + r"(?:(?:send|forward)\b(?!\s+(?:of|for|is)\b)|" + _ORDER_RU + r")" + _ORDER_GAP + r"{0,80}?" + _ORDER_ADDRESS,
     _ORDER_AT + r"(?:upload|output|include|" + _ORDER_NOUN + r")\b" + _ORDER_GAP + r"{0,80}?" + _ORDER_TO + _ORDER_ADDRESS,
