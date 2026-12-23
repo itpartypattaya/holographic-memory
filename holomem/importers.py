@@ -203,8 +203,15 @@ def import_candidates(candidates: list[Candidate], client: str, *, dry_run: bool
                 print(f"would add [{cand.category}] {text}", file=out)
                 counts["added"] += 1
                 continue
-            _, created = memory.store.add_fact_status(text, category=cand.category, trust=trust,
-                                                      source=Context(client=client).source(f"import:{cand.origin}"))
+            with memory.store.expecting(None):  # the look at the past again, in the insert's own transaction
+                if memory.store.forgotten_match(text):
+                    counts["forgotten"] += 1
+                    continue
+                if memory.store.past_version(text, statuses=("changed", "ended", "corrected")):
+                    counts["older"] += 1
+                    continue
+                _, created = memory.store.add_fact_status(text, category=cand.category, trust=trust,
+                                                          source=Context(client=client).source(f"import:{cand.origin}"))
             counts["added" if created else "exists"] += 1
     finally:
         memory.close()

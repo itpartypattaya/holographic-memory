@@ -157,12 +157,14 @@ def _lone_word_off_topic(query: str, fact: dict, meaning) -> bool:
     v0.21.6), a word that may be a name inside the sentence, a message of that one word ("Lisbon?"), a fact without a
     vector of its present text."""
     from .engine.retrieval import _fact_text, _inner_capitals
-    from .engine.text import analyze, query_terms
+    from .engine.text import analyze, is_plain_number, query_terms
 
     fact_id = fact["fact_id"]
     if meaning is not None and (fact_id not in meaning.sims or not meaning.fits(fact_id, fact.get("content", ""))):
         return False
     terms = [t for t in query_terms(query) if t.word]
+    # a number is no word of the message ("router 99" is a message of one word), unless there is nothing else
+    terms = [t for t in terms if not is_plain_number(t.word)] or terms
     analysis = analyze(_fact_text(fact))
     # the word itself, as the engine counts it: a root only adds to a word ("проверить" / "проверка" beside "после")
     matched = [t for t in terms if t.match(analysis) == 1.0]
@@ -316,6 +318,13 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
             logger.warning("holomem: rescoring skipped, %.1f s left (%s)", budget.left(), budget.trail())
         fresh, by_meaning = off_layout(search(_CANDIDATES, "lexical_candidates"))
     budget.step("block")
+    if not fresh:
+        return ""
+    # Ranking takes seconds with a slow endpoint: a fact another session forgot, ended or changed meanwhile does not go
+    # into the block (review of 2026-12-23).
+    ids = [f["fact_id"] for f in fresh]
+    now = dict(store.read(f"SELECT fact_id, content FROM facts WHERE fact_id IN ({','.join('?' * len(ids))})", ids))
+    fresh = [f for f in fresh if now.get(f["fact_id"]) == f.get("content")]
     if not fresh:
         return ""
     ids = [f["fact_id"] for f in fresh]

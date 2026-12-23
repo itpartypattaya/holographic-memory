@@ -503,7 +503,8 @@ class Tools:
         content = a["content"]
         if not isinstance(content, str) or not content.strip():
             raise Refusal("content must be a non-empty sentence")
-        self._screen(content, "stored", person=a.get("origin") in _PERSON)
+        origin = None if a.get("origin") == "" else _origin(a)  # kept in the history: one of the three words, never free text
+        self._screen(content, "stored", person=origin in _PERSON)
         words = self._keyword_check(a, "stored")
         from .engine.screen import _labels_problem
 
@@ -514,25 +515,14 @@ class Tools:
         if problem:
             raise Refusal(f"Not stored: {problem}.")
         content = content.strip()
+        # One transaction from the look at the past to the insert: a fact another session ended in between came back as a
+        # new one, beside its own history (review of 2026-12-23). The searches for a similar fact stay outside.
+        with self.store.expecting(None):
+            made = self._add(a, content, category, words, origin)
+        if isinstance(made, dict):
+            return made
+        fact_id, created = made
         store = self.store
-        if not store.read("SELECT 1 FROM facts WHERE content = ?", (content,)):
-            merged = store.declare_merged(content, _entities(a))  # who it is about counts, as for an add that exists
-            if merged is not None:
-                return _unkept({"fact_id": merged.get("fact_id"), "status": "merged", "stored": False,
-                                "hint": "This text was merged into the fact named here, which says the same."},
-                               a.get("keywords"), store.fact_tags(merged["fact_id"]))
-            past = store.past_version(content)
-            if past is not None:
-                until = past["valid_to"] if past["valid_to_exact"] else f"some point before {past['valid_to']}"
-                return _unkept({"fact_id": past["fact_id"], "status": "past_version", "stored": False,
-                                "hint": f"Fact #{past['fact_id']} said exactly this until {until}. If it holds again, "
-                                        f"memory_change {{fact_id: {past['fact_id']}, content}} keeps one history."},
-                               a.get("keywords"), store.fact_tags(past["fact_id"]))
-        origin = a.get("origin") or None
-        fact_id, created = store.add_fact_status(content, category=category,
-                                                 tags=join_tags("", words), entities=_entities(a),
-                                                 valid_from=a.get("valid_from"), trust=store.start_trust(origin),
-                                                 source=self.ctx.source("tool", origin=origin or ""))
         result: dict = {"fact_id": fact_id, "status": "added" if created else "exists"}
         if created:
             if words:
@@ -559,6 +549,27 @@ class Tools:
         if not created:
             return self._unlinked(_unkept(result, a.get("keywords"), store.fact_tags(fact_id)), a)
         return self._unlinked(_with_dropped(result, a.get("keywords")), a)
+
+    def _add(self, a: dict, content: str, category: str, words: list[str], origin: str | None):
+        """(fact_id, created), or the answer when the text is another fact's or a past one: nothing is stored then."""
+        store = self.store
+        if not store.read("SELECT 1 FROM facts WHERE content = ?", (content,)):
+            merged = store.declare_merged(content, _entities(a))  # who it is about counts, as for an add that exists
+            if merged is not None:
+                return _unkept({"fact_id": merged.get("fact_id"), "status": "merged", "stored": False,
+                                "hint": "This text was merged into the fact named here, which says the same."},
+                               a.get("keywords"), store.fact_tags(merged["fact_id"]))
+            past = store.past_version(content)
+            if past is not None:
+                until = past["valid_to"] if past["valid_to_exact"] else f"some point before {past['valid_to']}"
+                return _unkept({"fact_id": past["fact_id"], "status": "past_version", "stored": False,
+                                "hint": f"Fact #{past['fact_id']} said exactly this until {until}. If it holds again, "
+                                        f"memory_change {{fact_id: {past['fact_id']}, content}} keeps one history."},
+                               a.get("keywords"), store.fact_tags(past["fact_id"]))
+        return store.add_fact_status(content, category=category,
+                                     tags=join_tags("", words), entities=_entities(a),
+                                     valid_from=a.get("valid_from"), trust=store.start_trust(origin),
+                                     source=self.ctx.source("tool", origin=origin or ""))
 
     def memory_change(self, a: dict) -> dict:
         content = a["content"]
@@ -622,7 +633,16 @@ class Tools:
 
     def memory_forget(self, a: dict) -> dict:
         fact_id = self._fact(a)
+        expect = self._expect(a, "memory_forget")
         with self._expecting(a, "memory_forget"):
+            # A forget erases what was merged into the fact too. Merging leaves the fact's version as it was, so a
+            # condition on it alone let another session's merge add texts the person never saw (review of 2026-12-23).
+            unseen = {c: v for c, v in self.store.merged_copies(fact_id).items() if c not in expect} if expect else {}
+            if unseen:
+                raise Refusal(f"Not forgotten: {', '.join(f'#{c}' for c in unseen)} was merged into #{fact_id} and would be "
+                              "erased with it. Show the person those texts too (memory_history); if they want them all "
+                              f"gone, repeat the call with {json.dumps({str(c): v for c, v in unseen.items()})} added "
+                              "to 'expect'")
             result = dict(self.store.forget_fact(fact_id))
         if result.get("scrub") == "pending":  # a rewrite cannot run inside the conditional transaction: now
             result["scrub"] = "done" if self.store.scrub() else "pending"

@@ -59,8 +59,18 @@ def windows_command(python: str, *args: str) -> str:
 # -- Claude Code ---------------------------------------------------------------------------------------------------
 
 
+def claude_home() -> Path:
+    """The folder Claude Code reads its user settings from."""
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
+
+
+def codex_home() -> Path:
+    """The folder Codex reads its config from."""
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+
+
 def claude_settings_path(scope: str, project: Path) -> Path:
-    return Path.home() / ".claude" / "settings.json" if scope == "user" else project / ".claude" / "settings.local.json"
+    return claude_home() / "settings.json" if scope == "user" else project / ".claude" / "settings.local.json"
 
 
 def _ours(hook) -> bool:
@@ -136,7 +146,7 @@ def installed_for_claude(cwd: str = "") -> bool:
     *cwd* or the repository it belongs to. The plugin stands aside then: one recall per message, one set of tools."""
     from .config import project_root
 
-    files = [Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser() / "settings.json"]
+    files = [claude_home() / "settings.json"]
     if cwd:
         files += [folder / ".claude" / "settings.local.json" for folder in dict.fromkeys((Path(cwd),
                                                                                          project_root(Path(cwd))))]
@@ -167,7 +177,7 @@ def claude_mcp_commands(scope: str, cli: str, *, remove: bool = False) -> list[l
 
 
 def codex_config_path(scope: str, project: Path) -> Path:
-    return Path.home() / ".codex" / "config.toml" if scope == "user" else project / ".codex" / "config.toml"
+    return codex_home() / "config.toml" if scope == "user" else project / ".codex" / "config.toml"
 
 
 def _toml_str(value: str) -> str:
@@ -188,17 +198,50 @@ def codex_block(approval: str = "auto") -> str:
     return "\n".join(lines) + "\n"
 
 
+def _foreign(inner: str, *, remove: bool) -> str:
+    """What is not ours between the marks. Codex adds its own tables at the end of the file — inside our block, before
+    the end mark, which is a comment to it (a project's trust, another MCP server): kept, never removed with the block.
+    Ours: the server's table, each hook that runs holomem and the bare ``[[hooks.<Event>]]`` header when no other hook is under it. A table
+    under the server's (the approvals the person gave its tools) stays with an update and goes with an uninstall."""
+    chunks: list[list[str]] = [[]]
+    for line in inner.splitlines():
+        if line.lstrip().startswith("["):
+            chunks.append([])
+        chunks[-1].append(line)
+
+    def header(chunk: list[str]) -> str:
+        return "".join(chunk[0].split("#", 1)[0].split()).replace('"', "") if chunk else ""
+
+    server = f"[mcp_servers.{SERVER}"
+    ours = [header(c) == server + "]" or (remove and header(c).startswith(server + "."))
+            or (header(c).startswith("[[hooks.") and header(c).endswith(".hooks]]")
+                and any(_HOOK_MARK in line for line in c[1:])) for c in chunks]
+    for i, c in enumerate(chunks):
+        name = header(c)
+        if not name.startswith("[[hooks.") or name.endswith(".hooks]]") or any(line.strip() for line in c[1:]):
+            continue
+        group = []  # the hooks of this header: a table of another name ends them
+        for j in range(i + 1, len(chunks)):
+            if header(chunks[j]) != name[:-2] + ".hooks]]":
+                break
+            group.append(ours[j])
+        ours[i] = bool(group) and all(group)  # one of theirs in the group needs the header
+    return "\n".join(line for c, mine in zip(chunks, ours) if not mine for line in c).strip("\n")
+
+
 def codex_text(current: str, *, remove: bool = False, approval: str = "auto") -> str:
     """*current* with our block (replacing an earlier one) or without it."""
-    text = current
-    start = text.find(MARK_BEGIN)
-    if start != -1:
-        end = text.find(MARK_END, start)
-        end = len(text) if end == -1 else end + len(MARK_END)
-        text = (text[:start].rstrip("\n") + "\n" + text[end:].lstrip("\n")) if text[:start].strip() else text[end:].lstrip("\n")
-    if not remove:
-        text = (text.rstrip("\n") + "\n\n" if text.strip() else "") + codex_block(approval)
-    return text
+    start = current.find(MARK_BEGIN)
+    if start == -1:
+        parts = [current]
+    else:
+        end = current.find(MARK_END, start)
+        inner = current[start + len(MARK_BEGIN):end if end != -1 else len(current)]
+        parts = [current[:start], current[end + len(MARK_END):] if end != -1 else "", _foreign(inner, remove=remove)]
+    kept = [p.strip("\n") for p in parts if p.strip()]
+    if start == -1 and remove:
+        return current
+    return "\n\n".join(kept + ([] if remove else [codex_block(approval)])).rstrip("\n") + "\n" if kept or not remove else ""
 
 
 # -- writing -------------------------------------------------------------------------------------------------------

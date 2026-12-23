@@ -449,6 +449,7 @@ rules and tombstones are read in **one snapshot**. For every fact asked for or a
 | `newer_unapproved` | linked, but its revision moved on and the new one is not approved | no |
 | `changed_since_approval` | approved, never sent, and it changed since | no |
 | `excluded` | a rule or an `exclude` decision covers it | no |
+| `screened` | approved, but a field of it holds a password, a key or a token by the store's screen of today; held back by the source, since the receiver's screen (8.3) would see it only after it was sent | no |
 | `merged_into` | merged into another fact; `into` = address | no |
 | `forgotten` | tombstone; `digests` = its tombstone digests | no |
 | `unknown` | no such fact and no tombstone | no |
@@ -842,7 +843,10 @@ wait.
 the new generation, `last_op` null and the store's current epoch as `expect_epoch`, and the store records the new
 generation. Links are verified again: a link stays only if, in each store, the version it agreed is still in the
 fact's history with the digest the link holds; others become `unlinked` and their facts are candidates again
-(T-EPO-06). No forget is carried across a re-bind on its own. Before the new generation starts, every intent left
+(T-EPO-06). A store that does not answer while a link is checked stops the re-bind with its code, and the journal stays as
+before: no answer says nothing about the link. No forget is carried across a re-bind on its own: a fact forgotten in one
+store since the last run (its tombstone names the agreed text) keeps its link, and the next run asks the owner
+(`forget_unconfirmed`). Before the new generation starts, every intent left
 `sent` is looked up by its own `op_id` and settled from its receipt (9.5), and whether an inbox copy left by a
 promote's step 3 comes from the inbox's receipt (`lookup` answers `moved` for it), never from the journal alone: a
 lost answer, a frozen pair or a journal restored from an older copy never turns that cleanup into a forget.
@@ -860,10 +864,10 @@ from; "receiver" is the other one.
 | 4 | `agreed_now = corrected`, new revision approved | unchanged | `correct` with `expect` | T-CMP-04 |
 | 5 | ended; core fingerprint = agreed core | unchanged | `end` with the source's `valid_to`; no approval needed | T-CMP-05 |
 | 6 | `agreed_now = ended`, a later version current (resumed), approved | ended as agreed | `resume` | T-CMP-06 |
-| 7 | current version is one the link agreed earlier (a revert) | at the matching later version | `revert` with `restore_of`; no approval needed when its approval row stands | T-CMP-07 |
+| 7 | current version is one the link agreed earlier (a revert) | at the matching later version | `revert` with `restore_of`; no approval needed when its approval row stands. Refused as `changed_since` with the target still as expected — the source went back more than one version between two runs, a store undoes one at a time — it is followed at once by `correct` with the agreed revision (`resume` when the target has ended). Done, but the version that is back had ended there while the source's is current: `resume` with the agreed revision follows | T-CMP-07 |
 | 8 | a revert to a revision never agreed or approved | — | treated as a change: `newer_unapproved` until approved | T-CMP-08 |
 | 9 | changed | changed differently (`compare` = `different`) | question (two different edits) | T-CMP-09 |
-| 10 | changed | changed alike: `compare` = `same` or `same_core` (other dates) | adopt both as agreed, silently; no operation; each side keeps its dates | T-CMP-10 |
+| 10 | changed | changed alike: `compare` = `same` or `same_core` (other dates) | adopt both as agreed, silently; no operation; each side keeps its dates. Only when both hold or both have ended: the same text current on one side and ended on the other is row 9 | T-CMP-10 |
 | 11 | unchanged | changed locally | one-way pair: nothing; the link becomes `diverged` in `status`, and the next source edit is row 9. Two-way pair: a change of the reverse direction | T-CMP-11 |
 | 12 | — | the receiver's state equals the receipt of this bridge's last operation | echo: nothing | T-CMP-12 |
 | 13 | changed, link `kind=foreign` | — | question first; written only after the owner's answer | T-CMP-13 |
