@@ -257,6 +257,33 @@ def _meaning(memory: Memory, state: State, ask, budget: Budget):
     return meaning, False
 
 
+def _first_stage(rescoring) -> int:
+    """How many candidates the words give: more of them for *rescoring* to rank."""
+    return max(_CANDIDATES * _RERANK_WIDEN, int(rescoring.settings.top_k)) if rescoring is not None else _CANDIDATES
+
+
+def warm_up(memory: Memory, query: str) -> None:
+    """The words' part of a recall, its result dropped, while the endpoint of search by meaning answers: a process started
+    for one message reads the facts' analyses, the word tables and the screens' patterns on its way through it, and does
+    so in time it would only wait. Once in a process: the MCP server has them from then on. Never raises: what failed
+    here is asked again in its place."""
+    from .engine.screen import _recall_problem, _role_prompt, _sendable
+
+    if memory.warmed:
+        return
+    memory.warmed = True
+    cfg, retriever = memory.cfg, memory.retriever
+    try:
+        found = retriever.search(query, min_trust=cfg.min_trust_threshold, limit=_first_stage(memory.rescoring))
+        for fact in retriever.relevant(query, found, cfg.prefetch_min_coverage):
+            content = fact.get("content") or ""
+            if _recall_problem(content) is None and not _role_prompt(content):
+                _sendable(content)
+        memory.store.mentioned_entity_ids(query)
+    except Exception as exc:  # noqa: BLE001 - named by kind: a message may quote a fact
+        logger.debug("holomem: nothing prepared while the endpoint answered (%s)", type(exc).__name__)
+
+
 def _changes(memory: Memory, seen: dict, fresh: set[int]):
     """What became of the facts this session was shown (*seen*, State.seen): for each whose text now is not the one it
     was shown or told last, (the line, what the session knows once it is told, the id if the fact was deleted), the
@@ -358,7 +385,8 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
         meaning = None  # nothing to judge the whole message by: one request a message
     else:
         meaning, meaning_down = _meaning(
-            memory, state, lambda: memory.meaning_of(query, before_turn=True, whole=prompt or ""), budget)
+            memory, state, lambda: memory.meaning_of(query, before_turn=True, whole=prompt or "",
+                                                     meanwhile=lambda: warm_up(memory, query)), budget)
     budget.step("search")
     # the person the memory belongs to: named in passing in most messages, their name pulls nothing by itself
     owner = store.mentioned_entity_ids(", ".join(cfg.self_names)) if cfg.self_names else set()
@@ -411,7 +439,7 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
 
     def unified(rescoring) -> tuple[list[dict], set[int]]:
         """One call ranks the pool of the three streams; any failure: the off layout from a new search."""
-        words = lexical(search(max(_CANDIDATES * _RERANK_WIDEN, int(rescoring.settings.top_k)), "lexical_candidates"))
+        words = lexical(search(_first_stage(rescoring), "lexical_candidates"))
         meaning_facts, named, by_meaning = extras({f["fact_id"] for f in words})
         # the small streams first: a call sends the first documents only (top_k, fewer on a slow endpoint)
         pool = meaning_facts + named + words
