@@ -236,7 +236,7 @@ def load(path: Path | None = None) -> Config:
     warnings: list[str] = []
     if path.exists():
         try:
-            values = tomllib.loads(path.read_text(encoding="utf-8"))
+            values = tomllib.loads(path.read_text(encoding="utf-8-sig"))  # Notepad may put a mark before the text
         except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
             # The parser's message quotes the line it stopped at, which may hold a secret: the kind only
             problems.append(f"{path.name} could not be read ({type(exc).__name__}); fix the file or remove it")
