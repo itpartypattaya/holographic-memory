@@ -188,6 +188,11 @@ def _named_off_topic(fact: dict, meaning) -> bool:
     return meaning.z(fact_id) < _LONE_WORD_MIN_Z
 
 
+def session_name(memory: Memory, ctx: Context) -> str:
+    """The key of a session's bookkeeping in state.db."""
+    return f"{ctx.client}|{ctx.session_id}|{memory.path}"
+
+
 def _meaning(memory: Memory, state: State, query: str, whole: str, budget: Budget):
     """(the message's closeness to the facts or None, down): None when off, paused after a failure, nothing to
     compare, or less time left than embedding_timeout and the reserve; *down* when search by meaning is on but could
@@ -215,7 +220,7 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
     budget = budget or Budget()
     cfg, store, retriever = memory.cfg, memory.store, memory.retriever
     query = (prompt or "")[:_QUERY_CHARS]
-    session = f"{ctx.client}|{ctx.session_id}|{memory.path}"
+    session = session_name(memory, ctx)
     budget.step("turn")
     turn = state.next_turn(session, wait=max(0.0, min(_TURN_WAIT, budget.left() - RESERVE)))
     seen = state.seen(session)

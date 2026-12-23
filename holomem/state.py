@@ -3,7 +3,8 @@
 A hook is a new process at every prompt, so what a long-running process would keep in memory between turns lives here: the turn
 number of each session and which revision of which fact was recalled at which turn (the repeat window,
 ``prefetch_repeat_turns``). A revision is (fact id, 12 hex of the text's sha1): a reworded fact
-is new. Sessions untouched for 14 days, and all but the 200 most recent, are dropped.
+is new. After the client compacted the
+conversation its session starts anew (``forget_session``). Sessions untouched for 14 days, and all but the 200 most recent, are dropped.
 
 The pause after a failed call (``backoff``: until when, how long, the kind of failure — never an address or a text)
 lives here too: each hook is a new process, and an endpoint's own backoff would end with it. Search by meaning pauses
@@ -69,11 +70,12 @@ def _waiting(conn: sqlite3.Connection, wait: float | None):
 
 
 class State:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, wait: float = _BUSY_MS / 1000):
+        """*wait*: seconds opening may wait for another process that holds the file."""
         path.parent.mkdir(parents=True, exist_ok=True)
         # check_same_thread off: the MCP server uses it from its main thread and its vectors thread, one at a time
         # (under the server's lock)
-        self._conn = sqlite3.connect(str(path), timeout=_BUSY_MS / 1000, isolation_level=None, check_same_thread=False)
+        self._conn = sqlite3.connect(str(path), timeout=wait, isolation_level=None, check_same_thread=False)
         have = {row[0] for row in self._conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')")}
         if not _NAMES <= have:
             # one transaction for the whole schema, not one per statement: in rollback mode each creates and deletes
@@ -123,6 +125,19 @@ class State:
     def seen(self, session: str) -> dict[tuple[int, str], int]:
         rows = self._conn.execute("SELECT fact_id, rev, turn FROM recalled WHERE session = ?", (session,))
         return {(fact_id, rev): turn for fact_id, rev, turn in rows}
+
+    def forget_session(self, session: str, wait: float) -> bool:
+        """Nothing counts as shown in *session* any more. False when another process held state.db past *wait*
+        seconds: nothing was changed."""
+        try:
+            with _waiting(self._conn, wait), self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._conn.execute("DELETE FROM recalled WHERE session = ?", (session,))
+            return True
+        except sqlite3.OperationalError as exc:
+            if not _busy(exc):
+                raise
+            return False
 
     def remember(self, session: str, revisions, turn: int, wait: float | None = None) -> bool:
         """The revisions recalled at *turn* (the repeat window). False when another process held state.db past *wait*

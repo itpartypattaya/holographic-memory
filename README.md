@@ -44,6 +44,8 @@ for this message (search by meaning on), or because the message names someone it
 the recall screen (no credential, no instruction, no hidden markup) and the repeat window; with
 [rescoring](#rescoring-optional) on, one more model orders what is left and cuts its tail.
 
+After the client compacts the conversation, the facts shown before count as not shown, so they can come again.
+
 Two filters keep stray facts out, both measured on a live store and both judged by search by meaning:
 
 - **One ordinary shared word.** In a small store an everyday word ("now", "me", "after") is held by one fact only and
@@ -508,7 +510,7 @@ Models: `jina-reranker-v2-base-multilingual` (CC BY-NC 4.0: fine for personal me
 | `self_names` | `[]` | the names of the person the memory belongs to (`["Mark", "Mark Stone"]`): named in passing, they pull no facts by name alone |
 | `auto_extract` | `false` | store your sentences that state a preference or decision ("I prefer…", "we decided…", in English, Russian, Chinese) from each prompt, at trust 0.4 |
 | `prefetch_min_coverage` | `0.3` | how much of a message a fact must match to be recalled |
-| `prefetch_repeat_turns` | `6` | turns before the same fact is recalled again in a session |
+| `prefetch_repeat_turns` | `6` | turns before the same fact is recalled again in a session (a compacted conversation starts anew) |
 | `prefetch_max_facts` | `5` | facts recalled by words before a turn (plus up to two by a name, and by meaning) |
 | `prefetch_max_tokens` | `0` | a budget for the recalled block; a line that does not fit is left out whole |
 | `prefetch_line_chars` | `600` | how many characters of a fact its recalled line shows; a longer one is cut and ends in "…" (`memory_search` returns it whole). `0`: never cut. A fixed 300 before 0.19.0; with a small `prefetch_max_tokens` a long fact that used to go in cut may now be left out |
