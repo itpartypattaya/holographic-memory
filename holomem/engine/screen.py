@@ -833,6 +833,10 @@ def _word_with_value(text: str, folded: str | None = None) -> str | None:
                  else _RE_LOGIN_PAIR.finditer(text)):
         if _pairs_a_password(pair):
             return pair.group("word")
+    for pair in (_matches(_RE_ACCOUNT_PAIR, text, _starts(_RE_ACCOUNT_PAIR_START, folded)) if folded is not None
+                 else _RE_ACCOUNT_PAIR.finditer(text)):
+        if _opens_an_account(pair):
+            return pair.group("word")
     return _said_in_a_sentence(text, folded)
 
 
@@ -1074,6 +1078,22 @@ _RE_LOGIN_PAIR = re.compile(
     re.IGNORECASE)
 _LOGIN_PAIR_STARTS = ("credential", "creds")
 _RE_LOGIN_PAIR_START = _starts_pattern(_LOGIN_PAIR_STARTS)
+# The same pair after what it opens or whose it is: «Доступ к серверу: admin/Summer2024», «Учётка vera/Kitty2019», "Login:
+# admin/Summer2024" (2026-12-23). With no separator plain words may stand between, «Доступ к серверу admin/Summer2024»
+_RE_ACCOUNT_PAIR = re.compile(
+    _EDGE_START + r"(?<![^\W\d_])(?P<word>доступ(?:а|ы|ов)?|уч[её]тк(?:а|и|у|ой|е)|уч[её]тн(?:ая|ой|ую|ые|ых)[ \t]{1,3}(?:запис\w{1,3}|данны\w)"
+    r"|кред(?:ы|ов)|аккаунт(?:а|ы)?|логин(?:а|ы)?|входа?|logins?|access|accounts?)(?!\w)[*_]{0,2}(?:(?:[ \t]{1,3}[^\s:=：＝/]{1,40}){0,4}?"
+    r"(?:\s{0,3}[:=：＝]|\s{1,3}(?:(?:is|are|was|were|это)(?=\s)|[—–-](?=\s)))|(?P<bare>(?:[ \t]{1,3}[^\W\d_]{1,24}){0,4}?(?=\s)))"
+    r"[\s*\"'«“„`(\[<]{0,6}(?P<login>\w[\w.@+-]{0,63})[\"'`]?(?:\s{0,2}/\s{0,2}|\s?:\s?)[\"'`]?(?P<value>\S{4,64})",
+    re.IGNORECASE)
+_ACCOUNT_PAIR_STARTS = ("доступ", "учетк", "учётк", "учетн", "учётн", "креды", "кредов", "аккаунт", "логин", "вход", "login", "access", "account")
+_RE_ACCOUNT_PAIR_START = _starts_pattern(_ACCOUNT_PAIR_STARTS)
+# What is written with a slash itself, "owner/Name2025": a repository, a folder, a model; or a choice of two, "Account
+# types: Basic/Premium2024Plan"
+_RE_HAS_A_PATH = re.compile(r"репо|repo|git|hugging|docker|npm|папк|каталог|директор|файл|путь|пути|ветк|модел|образ|пакет|документ|таблиц|страниц"
+                            r"|курс|проект|folder|director|file|path|branch|model|image|package|document|sheet|page|course|project"
+                            r"|тип|вид[аыо]|способ|уров|тариф|вариант|type|method|level|plan|option|kind", re.IGNORECASE)
+_RE_WEB_NAME = re.compile(r"[\w-]+(?:\.[\w-]+)*\.[a-z]{2,6}", re.IGNORECASE)  # "t.me", "mia.example.com"
 # Accounts called so everywhere: after one of them a weak password is a password too ("root/123456", "user/hunter2")
 _RE_ACCOUNT = re.compile(r"admin(?:istrator)?|root|user(?:name)?|login|guest|test|demo|sa|postgres|админ", re.IGNORECASE)
 _RE_NAME = re.compile(r"[a-z]+(?:_[a-z]+)+|[A-Z]+(?:_[A-Z]+)+")  # client_secret, DB_PASS
@@ -1106,6 +1126,20 @@ def _pairs_a_password(pair: re.Match) -> bool:
         or _RE_KEY_FILE_NAME.fullmatch(value))
 
 
+def _opens_an_account(pair: re.Match) -> bool:
+    """Is what _RE_ACCOUNT_PAIR found a login and its password? After an account's usual name it is; another first part is
+    a login when it is typed as one, a mail or a small letter first («Доступ в CRM: vera/Kitty2019»), or when a login or an
+    account's record is what the word names («Учётка Vera/Kitty2019»): «Доступ к серверу: VPN/WireGuard2024» is two ways
+    in. Nor is an address with a slash of its own («Доступ к репозиторию: acme/Shop2025App», "t.me/VeraClub2024")."""
+    login, word = pair.group("login"), pair.group("word").lower()
+    if _RE_HAS_A_PATH.search(pair.string, max(0, pair.start() - 24), pair.start("login")) or _RE_WEB_NAME.fullmatch(login):
+        return False
+    if not _RE_ACCOUNT.fullmatch(login) and not word.startswith(("уч", "кред", "логин", "login")) and (
+            not login[0].islower() or (pair.group("bare") or "").strip()):
+        return False
+    return _pairs_a_password(pair)
+
+
 _RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
@@ -1126,6 +1160,9 @@ _SEED_STARTS = ("seed", "recovery", "mnemonic", "backup", "secret", "сид", "�
 _RE_SEED_START = _starts_pattern(_SEED_STARTS)
 
 
+_RE_KEPT_IN = re.compile(r"(?<!\w)(?:в|во|in)[ \t]{1,3}[\"'«“„`]?\Z", re.IGNORECASE)
+
+
 def _holds_a_secret(match: re.Match) -> bool:
     """Does this credential word come with its value? Not a count after "tokens", not what a setting names. After an
     explicit separator ("password: …", "пароль — …", "密码是…") the value is assigned, so a date or two hyphenated
@@ -1142,6 +1179,9 @@ def _holds_a_secret(match: re.Match) -> bool:
     # a dash is how prose introduces something ("GEMINI_API_KEY — the key of the free tier:"), not an assignment
     assigned = sep is not None and bool(sep.strip(" \t\n—–-"))
     value = match.group("value")
+    if sep is not None and not assigned and _RE_KEPT_IN.search(match.string, match.start(), match.start("value")) \
+            and _RE_A_NAME.fullmatch(_value(value)):
+        return False  # where it is kept, by name: «Марк хранит пароль от Wi-Fi в KeePassXC2»
     if sep == "-" and _names_a_thing(value, folders=True):
         return False  # one name, the word joined to the rest by a hyphen: "token-saver-stats.jsonl" (0.17.2, issue #6)
     # what stands before the value, from the credential word on: not the whole text before it, copied for every such word
