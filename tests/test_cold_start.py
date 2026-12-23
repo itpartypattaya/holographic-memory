@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -233,6 +234,32 @@ def test_other_rules_make_every_row_again(opened, monkeypatch, tmp_path):
         cached.cache_clear()
     (held,) = scan(opened()).values()
     assert held.roots == frozenset() and kept(tmp_path / "a.db") != before
+
+
+def test_the_bytecode_python_writes_is_no_rule(tmp_path, monkeypatch):
+    """The first run after an install leaves bytecode beside the word lists: no rule changed, and the second run does not
+    analyse every fact again. A word list that did change is another rule."""
+    from holomem.engine import analyses
+
+    engine = Path(analyses.__file__).parent
+    shutil.copytree(engine, tmp_path / "engine", ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.setattr(analyses, "__file__", str(tmp_path / "engine" / "analyses.py"))
+    lists = tmp_path / "engine" / "dictionaries"
+
+    def rules() -> bytes:
+        analyses._sources.cache_clear()
+        return analyses.rules()
+
+    try:
+        first = rules()
+        (lists / "__pycache__").mkdir()
+        (lists / "__pycache__" / "cjk_fold.cpython-312.pyc").write_bytes(b"bytecode")
+        assert rules() == first
+        with open(lists / "en_derivation" / "01.tsv", "a", encoding="utf-8") as fh:
+            fh.write("one\tmore\n")
+        assert rules() != first
+    finally:
+        analyses._sources.cache_clear()
 
 
 WORD = "квинтэссенция"
