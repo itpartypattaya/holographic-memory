@@ -251,3 +251,21 @@ def test_the_folders_the_clients_were_told_to_read_are_the_ones_written(tmp_path
     assert install.claude_settings_path("user", tmp_path) == tmp_path / "cc" / "settings.json"
     assert install.codex_config_path("user", tmp_path) == tmp_path / "cx" / "config.toml"
     assert install.claude_settings_path("project", tmp_path) == tmp_path / ".claude" / "settings.local.json"
+
+
+@pytest.mark.parametrize("first", ["ours", "theirs"])
+def test_a_hook_of_theirs_in_our_group_is_kept_with_its_group(first):
+    """Codex runs every hook of a group: the person may add theirs under the header we wrote."""
+    ours = install.codex_text('model = "gpt-6"\n')
+    theirs = '[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "echo custom"\n'
+    header = "[[hooks.SessionStart]]\n"
+    before, after = ours.split(header)
+    grown = before + header + theirs + "\n" + after if first == "theirs" else ours.replace(install.MARK_END, theirs + "\n" + install.MARK_END)
+
+    def commands(text):
+        return [h["command"] for g in tomllib.loads(text).get("hooks", {}).get("SessionStart", []) for h in g.get("hooks", [])]
+
+    updated = install.codex_text(grown)
+    assert "echo custom" in commands(updated) and len(commands(updated)) == 2
+    assert install.codex_text(updated) == updated
+    assert commands(install.codex_text(grown, remove=True)) == ["echo custom"]

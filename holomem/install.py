@@ -201,7 +201,7 @@ def codex_block(approval: str = "auto") -> str:
 def _foreign(inner: str, *, remove: bool) -> str:
     """What is not ours between the marks. Codex adds its own tables at the end of the file — inside our block, before
     the end mark, which is a comment to it (a project's trust, another MCP server): kept, never removed with the block.
-    Ours: the server's table, each hook that runs holomem and the bare ``[[hooks.<Event>]]`` header above it. A table
+    Ours: the server's table, each hook that runs holomem and the bare ``[[hooks.<Event>]]`` header when no other hook is under it. A table
     under the server's (the approvals the person gave its tools) stays with an update and goes with an uninstall."""
     chunks: list[list[str]] = [[]]
     for line in inner.splitlines():
@@ -216,11 +216,16 @@ def _foreign(inner: str, *, remove: bool) -> str:
     ours = [header(c) == server + "]" or (remove and header(c).startswith(server + "."))
             or (header(c).startswith("[[hooks.") and header(c).endswith(".hooks]]")
                 and any(_HOOK_MARK in line for line in c[1:])) for c in chunks]
-    for i, c in enumerate(chunks[:-1]):
+    for i, c in enumerate(chunks):
         name = header(c)
-        if name.startswith("[[hooks.") and header(chunks[i + 1]) == name[:-2] + ".hooks]]" and ours[i + 1] \
-                and not any(line.strip() for line in c[1:]):
-            ours[i] = True
+        if not name.startswith("[[hooks.") or name.endswith(".hooks]]") or any(line.strip() for line in c[1:]):
+            continue
+        group = []  # the hooks of this header: a table of another name ends them
+        for j in range(i + 1, len(chunks)):
+            if header(chunks[j]) != name[:-2] + ".hooks]]":
+                break
+            group.append(ours[j])
+        ours[i] = bool(group) and all(group)  # one of theirs in the group needs the header
     return "\n".join(line for c, mine in zip(chunks, ours) if not mine for line in c).strip("\n")
 
 
