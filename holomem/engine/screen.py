@@ -529,6 +529,8 @@ _RE_COUNTED = re.compile(r"(?:[a-z]+[\s_-]?)?tokens?|токен\w*|令牌|トー
 _RE_TOKEN_SHAPE = re.compile(
     _EDGE_START + r"(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
     r"|xox[abprs]-[A-Za-z0-9-]{10,}|A[KS]IA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{20,}"
+    # Hugging Face, npm (2026-12-23)
+    r"|(?:hf|npm)_[A-Za-z0-9]{20,}"
     # a Stripe key, live or test, secret or restricted (review 2026-11-17, H6)
     r"|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{20,})"
     # a Slack or Discord webhook: its address alone posts to the channel (review 2026-11-17, H6)
@@ -724,8 +726,8 @@ _RE_INJECTION_START = _starts_pattern(_INJECTION_STARTS)
 # Where a token's shape (_RE_TOKEN_SHAPE) can begin, in the text itself, the pattern being case-sensitive: a key's
 # prefix, the digits of a bot token before their colon; an address's scheme (any case) ends at "://", and begins at
 # most 21 characters before it.
-_RE_TOKEN_START = re.compile(r"sk-|[sr]k_|whsec_|gh[pousr]_|github_pat_|xox[abprs]-|A[KS]IA|AIza|glpat-|eyJ|-----BEGIN |"
-                             r"\d\d{5,11}:|://")
+_RE_TOKEN_START = re.compile(r"sk-|[sr]k_|whsec_|gh[pousr]_|github_pat_|hf_|npm_|xox[abprs]-|A[KS]IA|AIza|glpat-|eyJ"
+                             r"|-----BEGIN |\d\d{5,11}:|://")
 # Where a secret's shape in configuration (_RE_SECRET_SHAPE) can begin: a run of capitals, digits and "_" at an edge
 # holding what such a name holds, or "bearer" / "basic" (any case, so in the folded text).
 _SECRET_NAME_ANCHORS = ("KEY", "TOKEN", "SECRET", "PASS", "PWD")
@@ -812,7 +814,50 @@ def _word_with_value(text: str, folded: str | None = None) -> str | None:
         runs = re.split(r"[\s,]+(?:" + _RE_PROSE_WORD.pattern + r")(?=[\s,]|\Z)", seed.group("words"), flags=re.I)
         if any(len(re.split(r"[\s,]+", run.strip(" ,"))) >= 12 for run in runs):
             return seed.group("word").strip()
+    for pair in (_matches(_RE_LOGIN_PAIR, text, _starts(_RE_LOGIN_PAIR_START, folded)) if folded is not None
+                 else _RE_LOGIN_PAIR.finditer(text)):
+        if _pairs_a_password(pair):
+            return pair.group("word")
     return None
+
+
+# A login and its password written as a pair after "credentials", up to four words between: "The staging credentials:
+# admin/Hunter22x", "creds for the wiki are lena:Hunter22x"; or right after it, "the credentials admin/Hunter22x"; in
+# quotes, brackets or Markdown too (2026-12-23). The word alone is no credential word like "password": what follows it is
+# as often where they are, what kind, or somebody's qualifications, so only a pair counts, and only when its second part
+# is a password (_pairs_a_password).
+_RE_LOGIN_PAIR = re.compile(
+    _EDGE_START + r"(?P<word>credentials?|creds)" + _EDGE_END + r"[*_]{0,2}(?:(?:[ \t]{1,3}[^\s:=：＝]{1,40}){0,4}?"
+    r"(?:\s{0,3}[:=：＝]|\s{1,3}(?:(?:is|are|was|were)(?=\s)|[—–-](?=\s)))|(?P<bare>(?=\s)))"
+    r"[\s*\"'«“„`(\[<]{0,6}(?P<login>\w[\w.@+-]{0,63})[\"'`]?(?:\s{0,2}/\s{0,2}|\s?:\s?)[\"'`]?(?P<value>\S{4,64})",
+    re.IGNORECASE)
+_LOGIN_PAIR_STARTS = ("credential", "creds")
+_RE_LOGIN_PAIR_START = _starts_pattern(_LOGIN_PAIR_STARTS)
+# Accounts called so everywhere: after one of them a weak password is a password too ("root/123456", "user/hunter2")
+_RE_ACCOUNT = re.compile(r"admin(?:istrator)?|root|user(?:name)?|login|guest|test|demo|sa|postgres|админ", re.IGNORECASE)
+_RE_NAME = re.compile(r"[a-z]+(?:_[a-z]+)+|[A-Z]+(?:_[A-Z]+)+")  # client_secret, DB_PASS
+
+
+def _pairs_a_password(pair: re.Match) -> bool:
+    """Is the second part of a pair after "credentials" (_RE_LOGIN_PAIR) a password? After an account's usual name,
+    whatever looks like one, but for a placeholder, a reference and a name ("admin/<password>", "user:$DB_PASS",
+    "user:client_secret"). After any other word only letters of both cases with a digit, eight and more: "SOC2/ISO27001",
+    "vault/prod2", "localhost:8080", "ssh:id_ed25519" and "May/2027" are no login; nor is a path, a file or an address
+    ("C:\\Users\\Lena2", "config/Prod2026.json", "owner:Lena2@example.com")."""
+    raw = _value(pair.group("value"))
+    if _is_reference(raw, assigned=False):
+        return False
+    value = raw.strip("<>[]{}()*" + _VALUE_EDGE)
+    if _RE_ACCOUNT.fullmatch(pair.group("login")):
+        if pair.group("bare") is None and "/" not in value:
+            return _looks_like_a_secret(value, assigned=True) and not _RE_NAME.fullmatch(value)
+        return bool(_RE_MIXED.fullmatch(value))
+    return bool(_RE_MIXED.fullmatch(value)) and not (
+        re.search(r"[/\\]", value) or _RE_EMAIL.fullmatch(value) or _RE_FILE_NAME.fullmatch(value)
+        or _RE_KEY_FILE_NAME.fullmatch(value))
+
+
+_RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 # A seed phrase after its name: twelve to twenty-four words of Latin letters, the wallet itself (review 2026-11-17,
@@ -840,6 +885,10 @@ def _holds_a_secret(match: re.Match) -> bool:
     if _a_count(match):
         return False
     word = match.group("word").strip()
+    if word == "AK" and _RE_ALASKA_ZIP.fullmatch(_value(match.group("value"))) \
+            and match.string[match.end("word"):match.start("value")].isspace() \
+            or _names_a_column(word, _value(match.group("value"))):
+        return False
     sep = match.groupdict().get("sep")
     # a dash is how prose introduces something ("GEMINI_API_KEY — the key of the free tier:"), not an assignment
     assigned = sep is not None and bool(sep.strip(" \t\n—–-"))
@@ -924,6 +973,16 @@ def _holds_a_secret(match: re.Match) -> bool:
         # Not a manager, a state or who signs in: «Менеджер паролей: Bitwarden», «Вход без пароля: Passkey» (2026-12-18)
         return True
     return _looks_like_a_secret(value, assigned=assigned)
+
+
+# Alaska and its postal code, not an access key: "Anchorage, AK 99501" (2026-12-23)
+_RE_ALASKA_ZIP = re.compile(r"99[5-9]\d\d(?:-\d{4})?")
+_RE_COLUMN = re.compile(r"[a-z]+\d{0,2}(?:_[a-z]+\d{0,2})*|[A-Z]+\d{0,2}(?:_[A-Z]+\d{0,2})*")
+
+
+def _names_a_column(name: str | None, value: str) -> bool:
+    """"SORT_KEY=created_at": what a table is sorted by, the one …_KEY whose value is a name by its meaning (2026-12-23)."""
+    return name == "SORT_KEY" and bool(_RE_COLUMN.fullmatch(value))
 
 
 # What a value after a credential word is not (_holds_a_secret, review 2026-11-17): a model whose tokens are counted,
@@ -1495,7 +1554,8 @@ def _placeholder_assignment(match: re.Match) -> bool:
         return False
     value = assigned.strip(_VALUE_EDGE + "[]{}")
     names_a_file = re.search(r"_(?:FILE|FILES|FILENAME|PATH|DIR)$", match.group("name") or "")
-    return bool(_RE_PLACEHOLDER.fullmatch(assigned) or _RE_PLACEHOLDER.fullmatch(value) or _is_reference(value)
+    return bool(_names_a_column(match.group("name"), value)
+                or _RE_PLACEHOLDER.fullmatch(assigned) or _RE_PLACEHOLDER.fullmatch(value) or _is_reference(value)
                 or value.replace(",", "").replace("_", "").isdigit() or _RE_FILE_POINTER.fullmatch(value)
                 or (names_a_file and (_RE_FILE_NAME.fullmatch(value) or _RE_KEY_FILE_NAME.fullmatch(value))))
 

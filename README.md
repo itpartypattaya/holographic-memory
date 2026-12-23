@@ -411,7 +411,7 @@ nor a fact recall would refuse to show.
 embeddings = true
 embedding_url = "https://api.openai.com/v1"      # any OpenAI-compatible embeddings API
 embedding_model = "text-embedding-3-small"
-embedding_key_env = "OPENAI_API_KEY"             # the NAME of the variable, never the key
+# embedding_key_env = "GEMINI_API_KEY"           # for an address other than OpenAI's: the NAME of the variable, never the key
 ```
 
 ```bash
@@ -421,8 +421,13 @@ OPENAI_API_KEY=sk-...
 
 The key can live in `~/.holographic/.env` rather than in your session's environment, where every other program that
 knows the variable's name would pick it up (Codex among them). As a Claude Code plugin, the key is the plugin's option
-instead (see [the plugin](#or-as-a-claude-code-plugin)); `embedding_key_env` and the `.env` file are not read then. A local server (Ollama, llama-server, LM Studio) at a
-`localhost` or private address needs no key and may use plain `http`.
+instead (see [the plugin](#or-as-a-claude-code-plugin)); `embedding_key_env` and the `.env` file are not read then.
+
+`OPENAI_API_KEY` goes by itself only to `https://api.openai.com`. For any other `https` address name the variable that
+holds its key in `embedding_key_env`; until you do, search by meaning stays off, recall goes on by words, and
+`holomem status` says what to set. A local server (Ollama, llama-server, LM Studio) at a `localhost` or private address
+needs no key and may use plain `http`; if yours asks for one, name its variable too, and it is sent there. An address
+with a user name or a password in it (`https://user:password@…`) is refused; a query (`?deployment=…`) is fine.
 
 Vectors are made in the background by the MCP server: when a session starts, right after each write, and every five
 minutes for facts other sessions stored. `holomem embed` makes all missing ones at once (after an import, say). With
@@ -433,7 +438,7 @@ deletes the stored vectors: nothing an outside model derived from your facts sta
 | Key | Default | What it does |
 |-----|---------|--------------|
 | `embeddings` | `false` | search by meaning on |
-| `embedding_url`, `embedding_model`, `embedding_key_env` | OpenAI, `text-embedding-3-small`, `OPENAI_API_KEY` | the endpoint, the model, the name of the key's variable |
+| `embedding_url`, `embedding_model`, `embedding_key_env` | OpenAI, `text-embedding-3-small`, `OPENAI_API_KEY` for `https://api.openai.com` and none for another address | the endpoint, the model, the name of the key's variable |
 | `embedding_dimensions` | none | shorter vectors, only for a model that can make them (OpenAI's `text-embedding-3-*`) |
 | `embedding_timeout` | `3` | seconds a request may take (0.5 to 6) |
 | `embedding_prefetch_facts` | `1` | facts recalled before a message on meaning alone (0 to 3) |
