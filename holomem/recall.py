@@ -11,6 +11,12 @@ already recalled in this session within ``prefetch_repeat_turns`` is not repeate
 cut at ``prefetch_line_chars`` (0: whole), under a header that frames them as data. With ``prefetch_max_tokens`` a
 line that does not fit is left out whole, never cut.
 
+A message over 500 characters (more than the rescoring endpoint takes) of two sentences or more is compared by meaning
+sentence by sentence instead (``FactRetriever.by_sentences``): up to three facts that stand out for a sentence, in place
+of the layouts below. Its words and the names it mentions bring nothing by themselves: in a long text most of them are
+said in passing, and a sentence that is about them is compared whole, name or identifier included. Without search by
+meaning, or with ``embedding_prefetch_facts = 0``, an endpoint down or too few vectors to judge by, the layouts below.
+
 The three layouts of the prefetch share one lexical stage — the relevance gate, the filter of one ordinary
 word (with meaning), the repeat window and the safety check:
 - off (``rerank`` off, the endpoint paused or refused, too little time): the first 15 candidates through that stage,
@@ -26,7 +32,7 @@ With ``experience`` on, a block ends with "Memory attempt: <id>", the receipt of
 token budget counts that line. Optional work takes its time from the hook's deadline (``Budget``): search by meaning
 only when ``embedding_timeout`` fits with 0.8 s to spare, rescoring within what is left (rescore.RESERVE), a receipt
 only with 0.3 s left. The stages a candidate passed or failed (``experience_trace``) are observed on the way:
-lexical_candidates, coverage_admitted, rejected_lone_word, rejected_repeat, rejected_safety, rerank_union,
+sentence_candidates, lexical_candidates, coverage_admitted, rejected_lone_word, rejected_repeat, rejected_safety, rerank_union,
 rerank_window_admitted, fallback_candidates.
 """
 from __future__ import annotations
@@ -51,6 +57,8 @@ EMBED_PAUSE = "embeddings"
 _EMBED_PAUSE_SECONDS = 300  # after the endpoint failed: the next prompts do not wait for it again
 _TURN_WAIT = 1.0  # at most this long for state.db before a recall (then the turn number is read, not counted)
 _REMEMBER_WAIT, _REMEMBER_SPARE = 0.5, 0.3  # ... and after it, never into the deadline's last 0.3 s
+_SENTENCES, _SENTENCE_CHARS, _SENTENCE_MIN = 32, 500, 12  # a long message: one request, a fragment joins the one before
+_LONG_FACTS = 3  # ... and at most this many facts
 _LONE_WORD_MIN_Z = 1.0  # one shared word needs meaning this far above the store's mean (_lone_word_off_topic)
 
 # Prompts with no semantic signal: anchored and
@@ -62,6 +70,7 @@ _TRIVIAL = re.compile(
     r'[\s!?.:;,"' + "'" + r'~‘’“”—–…()\[\]{}<>*&^%$#@!+=` ]*$',
     re.IGNORECASE,
 )
+_SENTENCE_END = re.compile(r"(?<=[.!?…;])\s+|\n+")
 # What Claude Code puts on the person's side of the chat without the person writing it (seen in transcripts,
 # 2026-11-15): a closed block of one of these tags, or a whole message another session or a subagent sent. Their words
 # ("session", "Claude", a project's name in a path) pulled the same facts into unrelated sessions.
@@ -193,9 +202,38 @@ def session_name(memory: Memory, ctx: Context) -> str:
     return f"{ctx.client}|{ctx.session_id}|{memory.path}"
 
 
-def _meaning(memory: Memory, state: State, query: str, whole: str, budget: Budget):
-    """(the message's closeness to the facts or None, down): None when off, paused after a failure, nothing to
-    compare, or less time left than embedding_timeout and the reserve; *down* when search by meaning is on but could
+def _sentences(text: str) -> list[str]:
+    """*text* as at most _SENTENCES sentences or lines, a short fragment with the one before it; of more, the shortest
+    neighbours are joined."""
+    out: list[str] = []
+    for part in _SENTENCE_END.split(text):
+        part = part.strip()
+        if out and part and min(len(out[-1]), len(part)) < _SENTENCE_MIN:
+            out[-1] += " " + part
+        elif part:
+            out.append(part)
+    while len(out) > _SENTENCES:
+        k = min(range(len(out) - 1), key=lambda i: len(out[i]) + len(out[i + 1]))
+        out[k:k + 2] = [f"{out[k]} {out[k + 1]}"]
+    return [part[:_SENTENCE_CHARS] for part in out]
+
+
+def _long_message(memory: Memory, query: str) -> list[str]:
+    """The sentences to compare one by one, or [] for a message recalled as a whole."""
+    from .engine.embeddings import MIN_VECTORS_FOR_Z
+    from .engine.rerank import RERANK_MAX_QUERY_CHARS
+
+    if memory.embedder is None or not memory.embedding.recall_facts or len(query.strip()) <= RERANK_MAX_QUERY_CHARS:
+        return []
+    sentences = _sentences(query)
+    if len(sentences) < 2 or memory.retriever.vector_index(memory.embedding.tag).comparable() < MIN_VECTORS_FOR_Z:
+        return []
+    return sentences
+
+
+def _meaning(memory: Memory, state: State, ask, budget: Budget):
+    """(what *ask* says of the message's closeness to the facts, or None, down): None when off, paused after a
+    failure, nothing to compare, or less time left than embedding_timeout and the reserve; *down* when search by meaning is on but could
     not answer this turn (the endpoint failed or is paused, no time was left), not when there was nothing to ask or
     compare (a message not worth a call or holding a credential, no fact vector yet). A failed call pauses search by
     meaning for every hook process for _EMBED_PAUSE_SECONDS."""
@@ -206,7 +244,7 @@ def _meaning(memory: Memory, state: State, query: str, whole: str, budget: Budge
     if budget.left() - RESERVE < memory.embedding.timeout:
         logger.warning("holomem: search by meaning skipped, %.1f s left (%s)", budget.left(), budget.trail())
         return None, True
-    meaning = memory.meaning_of(query, before_turn=True, whole=whole)
+    meaning = ask()
     if meaning is None and memory.embedder.status().startswith("paused"):
         state.pause(EMBED_PAUSE, _EMBED_PAUSE_SECONDS)
         return None, True
@@ -237,7 +275,14 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
         return True
 
     budget.step("meaning")
-    meaning, meaning_down = _meaning(memory, state, query, prompt or "", budget)
+    sentences, meanings = _long_message(memory, query), None
+    if sentences:
+        meanings, meaning_down = _meaning(memory, state, lambda: memory.meanings_of(sentences, query, prompt or ""),
+                                          budget)
+        meaning = None  # nothing to judge the whole message by: one request a message
+    else:
+        meaning, meaning_down = _meaning(
+            memory, state, lambda: memory.meaning_of(query, before_turn=True, whole=prompt or ""), budget)
     budget.step("search")
     # the person the memory belongs to: named in passing in most messages, their name pulls nothing by itself
     owner = store.mentioned_entity_ids(", ".join(cfg.self_names)) if cfg.self_names else set()
@@ -311,9 +356,18 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
             rescoring.failed(state, f"rerank stage: {type(exc).__name__}")
         return off_layout(search(_CANDIDATES, "fallback_candidates"))
 
+    def by_sentences() -> tuple[list[dict], set[int]]:
+        found = retriever.by_sentences(sentences, meanings, min_trust=cfg.min_trust_threshold,
+                                       min_score=memory.embedding.min_score)
+        trace.observe("sentence_candidates", found)
+        fresh = [f for f in found if admissible(f)][:min(_LONG_FACTS, cfg.prefetch_max_facts)]
+        return fresh, {f["fact_id"] for f in fresh}
+
     rescoring = memory.rescoring
     # a password past the part read keeps the whole message from the endpoint, as for embeddings (meaning_of)
-    if rescoring is not None and rescoring.callable(state, budget) and not (
+    if meanings is not None:
+        fresh, by_meaning = by_sentences()
+    elif rescoring is not None and rescoring.callable(state, budget) and not (
             len(prompt or "") > _QUERY_CHARS and _secret_in(prompt)):
         fresh, by_meaning = unified(rescoring)
     else:

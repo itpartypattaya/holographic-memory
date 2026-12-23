@@ -23,6 +23,10 @@ from .text import (CJK_NEGATORS, CLAIM_WORDS, CONTRASTIVE, NEGATORS, UNSEGMENTED
 
 logger = logging.getLogger(__name__)
 
+# A long message compared sentence by sentence (by_sentences). Measured 2026-12-23 on a live store with
+# text-embedding-3-small: questions put in the middle of real messages of 500 to 3000 characters.
+SENTENCE_FACTS, SENTENCE_PAIRS, SENTENCE_MIN_Z = 5, 5, 3.5
+
 _FACT_COLUMNS = "fact_id, content, category, tags, trust_score, retrieval_count, helpful_count, created_at, updated_at"
 _F_COLUMNS = ", ".join(f"f.{c.strip()}" for c in _FACT_COLUMNS.split(","))
 _ROLE_ENTITY, _ROLE_CONTENT = hrr.ROLE_ENTITY, hrr.ROLE_CONTENT
@@ -556,6 +560,36 @@ class FactRetriever:
         fact has one of that size yet."""
         ids, matrix, hashes = self.vector_index(tag).matrix_with_hashes(int(vector.shape[0]))
         return Meaning(ids, matrix @ vector, weight, hashes) if ids else None
+
+    def meanings(self, vectors: list, tag: str, weight: float) -> list[Meaning] | None:
+        """meaning() for each of several *vectors* of one model, over one reading of the store."""
+        ids, matrix, hashes = self.vector_index(tag).matrix_with_hashes(int(vectors[0].shape[0]))
+        return [Meaning(ids, matrix @ vector, weight, hashes) for vector in vectors] if ids else None
+
+    def by_sentences(self, sentences: list[str], meanings: list[Meaning], *, min_trust: float,
+                     min_score: float | None = None) -> list[dict]:
+        """A long message, sentence by sentence (*meanings*: one for each): of each sentence's SENTENCE_FACTS closest
+        facts, the SENTENCE_PAIRS closest pairs of the whole message, and of those the facts that stand out for their
+        sentence (z >= SENTENCE_MIN_Z) and mention whoever it names; closest first, each fact once."""
+        eligible = {r[0] for r in self.store.read("SELECT fact_id FROM facts WHERE trust_score >= ?", (min_trust,))}
+        pairs = []
+        for n, meaning in enumerate(meanings):
+            closest = [(fact_id, sim) for fact_id, sim in meaning.ranked() if fact_id in eligible][:SENTENCE_FACTS]
+            pairs += [(-sim, n, fact_id) for fact_id, sim in closest]
+        pairs = [(n, fact_id) for sim, n, fact_id in sorted(pairs)[:SENTENCE_PAIRS]
+                 if meanings[n].z(fact_id) >= SENTENCE_MIN_Z and (min_score is None or -sim >= min_score)]
+        rows = {f["fact_id"]: f for f in self._rows(list({fact_id for _, fact_id in pairs}), None, min_trust)}
+        out: dict[int, dict] = {}
+        for n, fact_id in pairs:
+            fact = rows.get(fact_id)
+            if fact_id in out or fact is None or not meanings[n].fits(fact_id, fact["content"]) \
+                    or not self.names_fit(sentences[n], fact):
+                continue
+            fact.pop("hrr_vector", None)
+            fact["similarity"] = round(meanings[n].sims[fact_id], 4)
+            fact["score"] = meanings[n].sims[fact_id] * fact["trust_score"]
+            out[fact_id] = fact
+        return list(out.values())
 
     def names_fit(self, query: str, fact: dict) -> bool:
         """Does a fact offered on meaning alone mention whoever the message names: every capitalized word inside a
