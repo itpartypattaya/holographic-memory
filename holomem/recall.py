@@ -17,6 +17,10 @@ of the layouts below. Its words and the names it mentions bring nothing by thems
 said in passing, and a sentence that is about them is compared whole, name or identifier included. Without search by
 meaning, or with ``embedding_prefetch_facts = 0``, an endpoint down or too few vectors to judge by, the layouts below.
 
+A fact this session was shown that has changed since (another text, ended, merged, deleted) gets a line of its own,
+once, with any message that comes here (``_changes``), also when no fact is relevant to it. A change this very session
+made is told too: the MCP server that writes does not know the client's session.
+
 The three layouts of the prefetch share one lexical stage — the relevance gate, the filter of one ordinary
 word (with meaning), the repeat window and the safety check:
 - off (``rerank`` off, the endpoint paused or refused, too little time): the first 15 candidates through that stage,
@@ -46,7 +50,7 @@ import unicodedata
 from . import journal
 from .memory import Context, Memory, revision
 from .rescore import MIN_TIMEOUT, RESERVE
-from .state import State
+from .state import ENDED, MERGED, State
 
 logger = logging.getLogger("holomem")
 
@@ -59,6 +63,7 @@ _TURN_WAIT = 1.0  # at most this long for state.db before a recall (then the tur
 _REMEMBER_WAIT, _REMEMBER_SPARE = 0.5, 0.3  # ... and after it, never into the deadline's last 0.3 s
 _SENTENCES, _SENTENCE_CHARS, _SENTENCE_MIN = 32, 500, 12  # a long message: one request, a fragment joins the one before
 _LONG_FACTS = 3  # ... and at most this many facts
+_CHANGES = 5  # lines about changed facts in one block; the rest come with the next message
 _LONE_WORD_MIN_Z = 1.0  # one shared word needs meaning this far above the store's mean (_lone_word_off_topic)
 
 # Prompts with no semantic signal: anchored and
@@ -251,6 +256,76 @@ def _meaning(memory: Memory, state: State, ask, budget: Budget):
     return meaning, False
 
 
+def _changes(memory: Memory, seen: dict, fresh: set[int]):
+    """What became of the facts this session was shown (*seen*, State.seen): for each whose text now is not the one it
+    was shown or told last, (the line, what the session knows once it is told, the id if the fact was deleted), the
+    last shown first. A fact in *fresh* comes with this block in its present text: no line, and an empty one for a
+    fact merged into it, whose revision then stands beside MERGED. One by one, for the caller to stop."""
+    from .engine.screen import _recall_problem, _role_prompt
+
+    store, cfg = memory.store, memory.cfg
+    last: dict[int, tuple[int, set[str]]] = {}  # fact -> its last turn here and what it was then (two if turns tie)
+    for (fact_id, rev), turn in seen.items():
+        if fact_id not in last or turn > last[fact_id][0]:
+            last[fact_id] = (turn, {rev})
+        elif turn == last[fact_id][0]:
+            last[fact_id][1].add(rev)
+    ids = sorted(last.keys() - fresh, key=lambda i: (-last[i][0], i))
+    if not ids or not store.history_ready():
+        return
+
+    def rows(sql: str, wanted: list[int]) -> dict[int, dict]:
+        return {r["fact_id"]: dict(r) for r in store.read(sql.format(",".join("?" * len(wanted))), wanted)} \
+            if wanted else {}
+
+    def text_of(fact: dict | None) -> str:
+        content = (fact or {}).get("content") or ""
+        if not content or (fact.get("trust_score") or 0) < cfg.min_trust_threshold \
+                or _recall_problem(content) is not None or _role_prompt(content):
+            return "(its text is not shown here)"
+        return one_line(content, cfg.prefetch_line_chars)
+
+    now = rows("SELECT fact_id, content, trust_score FROM facts WHERE fact_id IN ({})", ids)
+    # the head of a closed fact, as the engine reads it (_head_version): a corrected version never held
+    past = rows("SELECT fact_id, content, trust_score, status, MAX(seq) FROM fact_versions WHERE fact_id IN ({}) "
+                "AND status != 'corrected' GROUP BY fact_id", [i for i in ids if i not in now])
+    for fact_id in ids:
+        known, fact = last[fact_id][1], now.get(fact_id)
+        if fact is not None:
+            rev = revision(fact)
+            if rev[1] in known:
+                continue
+            if ENDED in known:
+                said = "holds again; now:"
+            else:
+                closed = store.read("SELECT status FROM fact_versions WHERE fact_id = ? AND status != 'current' "
+                                    "ORDER BY seq DESC LIMIT 1", (fact_id,))
+                said = "was wrong and has been corrected since it was shown here; now:" \
+                    if closed and closed[0][0] == "corrected" else "has changed since it was shown here; now:"
+            yield f"- #{fact_id} {said} {text_of(fact)}", [rev], None
+            continue
+        fact = past.get(fact_id)
+        if fact is None:
+            yield f"- #{fact_id} was deleted from memory since it was shown here", [], fact_id
+            continue
+        if MERGED in known and fact["status"] == "merged":
+            continue
+        target = store.merge_target(fact_id) if fact["status"] == "merged" else None
+        if target is None:
+            if ENDED not in known:
+                yield (f"- #{fact_id} no longer holds (ended since it was shown here): {text_of(fact)}",
+                       [(fact_id, ENDED)], None)
+            continue
+        into = rows("SELECT fact_id, content, trust_score FROM facts WHERE fact_id IN ({})", [target["into_fact_id"]])
+        kept = into.get(target["into_fact_id"])
+        if kept and kept["fact_id"] in fresh:
+            yield "", [(fact_id, MERGED), revision(kept)], None
+            continue
+        yield (f"- #{fact_id} was merged into #{target['into_fact_id']} since it was shown here"
+               + (f": {text_of(kept)}" if kept else ", which no longer holds"),
+               [(fact_id, MERGED), *([revision(kept)] if kept else [])], None)
+
+
 def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budget | None = None) -> str:
     """The block for this prompt, "" when nothing is relevant."""
     from .engine.screen import _recall_problem, _role_prompt, _secret_in, _sendable
@@ -374,8 +449,22 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
         if rescoring is not None and rescoring.timeout(budget) < MIN_TIMEOUT:  # not a pause: the time ran short
             logger.warning("holomem: rescoring skipped, %.1f s left (%s)", budget.left(), budget.trail())
         fresh, by_meaning = off_layout(search(_CANDIDATES, "lexical_candidates"))
+    budget.step("changes")
+    changes, used = [], approx_tokens(HEADER)
+    if cfg.experience:  # the attempt line is known only after; its length is fixed
+        used += approx_tokens(journal.ATTEMPT_PREFIX + "0" * journal.ATTEMPT_ID_CHARS)
+    # before the facts in the token budget: the agent still goes by the old text
+    for change in _changes(memory, {**seen, **{(fact_id, ""): 0 for fact_id in state.gone(session)}},
+                           {f["fact_id"] for f in fresh}):
+        cost = approx_tokens("\n" + change[0]) if change[0] else 0
+        if cfg.prefetch_max_tokens and used + cost > cfg.prefetch_max_tokens:
+            continue
+        changes.append(change)
+        used += cost
+        if sum(1 for line, _, _ in changes if line) == _CHANGES:
+            break
     budget.step("block")
-    if not fresh:
+    if not fresh and not changes:
         return ""
     ids = [f["fact_id"] for f in fresh]
     origins = store.origins(ids)
@@ -385,9 +474,7 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
              + (" (inferred)" if (origins.get(f["fact_id"]) or {}).get("origin") == "inferred" else "")
              + (_source_suffix(sources.get(f["fact_id"]), ctx) if sources else "") for f in fresh]
     if cfg.prefetch_max_tokens:
-        used, kept, kept_lines = approx_tokens(HEADER), [], []
-        if cfg.experience:  # the attempt line is known only after; its length is fixed
-            used += approx_tokens(journal.ATTEMPT_PREFIX + "0" * journal.ATTEMPT_ID_CHARS)
+        kept, kept_lines = [], []
         for fact, line in zip(fresh, lines):
             cost = approx_tokens("\n" + line)
             if used + cost <= cfg.prefetch_max_tokens:
@@ -395,12 +482,19 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
                 kept_lines.append(line)
                 used += cost
         fresh, lines = kept, kept_lines
-        if not fresh:
-            return ""
     # only what goes in counts as recalled; bookkeeping: another process holding state.db costs the repeat window
-    if not state.remember(session, [revision(f) for f in fresh], turn,
-                          wait=max(0.0, min(_REMEMBER_WAIT, budget.left() - _REMEMBER_SPARE))):
+    here = [revision(f) for f in fresh]
+    changes = [change for change in changes if change[0] or change[1][1] in here]  # the fact merged into did go in
+    if not fresh and not changes:
+        return ""
+    known = [known for _, revisions, _ in changes for known in revisions]
+    if not state.remember(session, here + known, turn,
+                          wait=max(0.0, min(_REMEMBER_WAIT, budget.left() - _REMEMBER_SPARE)),
+                          deleted=[gone for _, _, gone in changes if gone is not None]):
         logger.warning("holomem: recalled facts not noted (state.db busy); they may repeat before their time")
+    lines += [line for line, _, _ in changes if line]
+    if not fresh:
+        return HEADER + "\n" + "\n".join(lines)
     try:  # without waiting on another process's write lock (busy timeout 0): a busy store loses a count, never the
         store.add_retrieval_counts({f["fact_id"]: 1 for f in fresh})  # recall (record_retrievals waited 10 s)
     except Exception as exc:  # noqa: BLE001

@@ -44,7 +44,10 @@ for this message (search by meaning on), or because the message names someone it
 the recall screen (no credential, no instruction, no hidden markup) and the repeat window; with
 [rescoring](#rescoring-optional) on, one more model orders what is left and cuts its tail.
 
-After the client compacts the conversation, the facts shown before count as not shown, so they can come again.
+What the agent was shown is kept up to date. When another session changes, corrects, ends, merges or deletes a fact this
+session was shown, the next message (not a bare "ok") brings one line about it with its present text, at most five such
+lines at a time. A change made in this very session is told too: the memory server does not know which chat it writes
+for. After the client compacts the conversation, the facts shown before count as not shown, so they can come again.
 
 Two filters keep stray facts out, both measured on a live store and both judged by search by meaning:
 
