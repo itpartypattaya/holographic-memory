@@ -22,10 +22,11 @@ import time
 
 from . import config
 from .memory import Context, open_memory
-from .recall import Budget, own_words, recall, trivial
+from .recall import Budget, own_words, recall, session_name, trivial
 
 logger = logging.getLogger("holomem")
 EVENTS = {"user-prompt": "UserPromptSubmit", "session-start": "SessionStart"}
+COMPACT_WAIT = 0.5  # seconds a session's start may wait, twice at most, for another process that holds state.db
 EXTRACT_MIN_LEFT = 2.5  # seconds of the deadline auto_extract needs (it writes to the store)
 
 
@@ -46,6 +47,30 @@ def answer(event: str, text: str) -> str:
     return json.dumps({"hookSpecificOutput": {"hookEventName": EVENTS[event], "additionalContext": text}})
 
 
+def _compacted(cfg: config.Config, session: str, budget: Budget) -> None:
+    """The client compacted the conversation: a fact shown before may be gone from it, so none counts as shown. Both
+    clients keep the session id through it (seen in their transcripts 2026-12-23; neither documents it); under a new id the window is empty anyway. A state.db that stays busy costs this only: the
+    facts wait out the repeat window, as they did before."""
+    wait = min(COMPACT_WAIT, budget.left() / 4)  # opening and writing may each wait: half of what is left at most
+    if wait <= 0 or not cfg.state_path.exists():
+        return
+    import sqlite3
+
+    from .state import State
+
+    try:
+        state = State(cfg.state_path, wait=wait)
+        try:
+            done = state.forget_session(session, wait)
+        finally:
+            state.close()
+    except sqlite3.Error as exc:
+        logger.warning("holomem: repeat window not reset after a compaction (%s)", type(exc).__name__)
+        return
+    if not done:
+        logger.warning("holomem: repeat window not reset after a compaction (state.db busy)")
+
+
 def run(event: str, client: str, payload: dict, cfg: config.Config, budget: Budget | None = None, *,
         plugin: bool = False) -> str:
     """The hook's stdout for *payload* ("" for nothing), within *budget* (no deadline when None)."""
@@ -58,6 +83,9 @@ def run(event: str, client: str, payload: dict, cfg: config.Config, budget: Budg
         budget.step("open")
         memory = open_memory(cfg, ctx)
         try:
+            if memory and payload.get("source") == "compact":
+                budget.step("compact")
+                _compacted(cfg, session_name(memory, ctx), budget)
             return answer(event, block(cfg, memory, scoped_out=cfg.scope == "project" and not ctx.cwd,
                                        client=client, cwd=ctx.cwd))
         finally:

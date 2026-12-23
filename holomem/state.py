@@ -3,7 +3,10 @@
 A hook is a new process at every prompt, so what a long-running process would keep in memory between turns lives here: the turn
 number of each session and which revision of which fact was recalled at which turn (the repeat window,
 ``prefetch_repeat_turns``). A revision is (fact id, 12 hex of the text's sha1): a reworded fact
-is new. Sessions untouched for 14 days, and all but the 200 most recent, are dropped.
+is new. An ended or merged fact the session was told about stands there as ENDED or MERGED in place of the hash, so
+what a session was shown last can be compared with what the store says now (recall.py, the lines about changes). A
+forgotten fact keeps no hash here: only its id, in ``gone``, until the session is told. After the client compacted the
+conversation its session starts anew (``forget_session``). Sessions untouched for 14 days, and all but the 200 most recent, are dropped.
 
 The pause after a failed call (``backoff``: until when, how long, the kind of failure — never an address or a text)
 lives here too: each hook is a new process, and an endpoint's own backoff would end with it. Search by meaning pauses
@@ -33,6 +36,7 @@ CREATE TABLE IF NOT EXISTS turns (session TEXT PRIMARY KEY, turn INTEGER NOT NUL
 CREATE TABLE IF NOT EXISTS recalled (
     session TEXT NOT NULL, fact_id INTEGER NOT NULL, rev TEXT NOT NULL, turn INTEGER NOT NULL,
     PRIMARY KEY (session, fact_id, rev));
+CREATE TABLE IF NOT EXISTS gone (session TEXT NOT NULL, fact_id INTEGER NOT NULL, PRIMARY KEY (session, fact_id));
 CREATE TABLE IF NOT EXISTS backoff (
     name TEXT PRIMARY KEY, until REAL NOT NULL, pause REAL NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS rerank_speed (name TEXT NOT NULL, sample REAL NOT NULL, at REAL NOT NULL);
@@ -48,6 +52,7 @@ _BUSY_MS, _LINK_BUSY_MS, _LINK_TRIES = 5000, 50, 2  # the connection's wait / a 
 PAUSE_FIRST, PAUSE_MAX = 60.0, 900.0  # rescoring's backoff, as the engine's Rescorer (rerank.PAUSE_FIRST / PAUSE_MAX)
 SPEED_SAMPLES = 5  # as the engine's Rescorer (rerank._SPEED_SAMPLES)
 _BACKOFF_COLUMNS = ("until", "pause", "error")
+ENDED, MERGED = "ended", "merged"  # in ``recalled`` in place of a text's hash (12 hex digits, so never one of these)
 
 
 def _busy(exc: sqlite3.OperationalError) -> bool:
@@ -69,11 +74,12 @@ def _waiting(conn: sqlite3.Connection, wait: float | None):
 
 
 class State:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, wait: float = _BUSY_MS / 1000):
+        """*wait*: seconds opening may wait for another process that holds the file."""
         path.parent.mkdir(parents=True, exist_ok=True)
         # check_same_thread off: the MCP server uses it from its main thread and its vectors thread, one at a time
         # (under the server's lock)
-        self._conn = sqlite3.connect(str(path), timeout=_BUSY_MS / 1000, isolation_level=None, check_same_thread=False)
+        self._conn = sqlite3.connect(str(path), timeout=wait, isolation_level=None, check_same_thread=False)
         have = {row[0] for row in self._conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'index')")}
         if not _NAMES <= have:
             # one transaction for the whole schema, not one per statement: in rollback mode each creates and deletes
@@ -124,17 +130,39 @@ class State:
         rows = self._conn.execute("SELECT fact_id, rev, turn FROM recalled WHERE session = ?", (session,))
         return {(fact_id, rev): turn for fact_id, rev, turn in rows}
 
-    def remember(self, session: str, revisions, turn: int, wait: float | None = None) -> bool:
-        """The revisions recalled at *turn* (the repeat window). False when another process held state.db past *wait*
-        seconds: not written, and they may come again before their time."""
+    def gone(self, session: str) -> set[int]:
+        """The facts shown in *session* and forgotten since, that it was not told about."""
+        return {row[0] for row in self._conn.execute("SELECT fact_id FROM gone WHERE session = ?", (session,))}
+
+    def forget_session(self, session: str, wait: float) -> bool:
+        """Nothing counts as shown in *session* any more. False when another process held state.db past *wait*
+        seconds: nothing was changed."""
+        try:
+            with _waiting(self._conn, wait), self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._conn.execute("DELETE FROM recalled WHERE session = ?", (session,))
+                self._conn.execute("DELETE FROM gone WHERE session = ?", (session,))
+            return True
+        except sqlite3.OperationalError as exc:
+            if not _busy(exc):
+                raise
+            return False
+
+    def remember(self, session: str, revisions, turn: int, wait: float | None = None, deleted=()) -> bool:
+        """The revisions recalled at *turn* (the repeat window; ENDED or MERGED for a fact told to be so), and the
+        *deleted* facts the session was told about, which leave no row. False when another process held state.db past
+        *wait* seconds: not written, and they may come again before their time."""
         rows = [(session, fact_id, rev, turn) for fact_id, rev in revisions]
-        if not rows:
+        told = [(session, fact_id) for fact_id in deleted]
+        if not rows and not told:
             return True
         try:
             with _waiting(self._conn, wait), self._conn:
                 self._conn.execute("BEGIN IMMEDIATE")
                 self._conn.executemany("INSERT INTO recalled (session, fact_id, rev, turn) VALUES (?, ?, ?, ?) "
                                        "ON CONFLICT(session, fact_id, rev) DO UPDATE SET turn = excluded.turn", rows)
+                self._conn.executemany("DELETE FROM recalled WHERE session = ? AND fact_id = ?", told)
+                self._conn.executemany("DELETE FROM gone WHERE session = ? AND fact_id = ?", told)
                 self._conn.execute("DELETE FROM recalled WHERE session = ? AND rowid NOT IN (SELECT rowid FROM "
                                    "recalled WHERE session = ? ORDER BY turn DESC LIMIT ?)",
                                    (session, session, _KEEP_FACTS))
@@ -226,16 +254,24 @@ class State:
                                                      (db, before)) if r[0] not in alive]
             self._conn.executemany("DELETE FROM attempts WHERE attempt_id = ?", [(a,) for a in gone])
 
-    def forget_fact(self, fact_id: int) -> None:
-        """A forgotten fact leaves no trace here either (its text hash)."""
+    def forget_fact(self, fact_id: int, db: str) -> None:
+        """A fact forgotten in *db* leaves no trace of its text here either (the hash); its id stays for the sessions
+        that were shown it, until each is told. The same number in another project's store is another fact."""
+        store = f"|{db}"  # the end of a session's key
         with self._conn:
-            self._conn.execute("DELETE FROM recalled WHERE fact_id = ?", (fact_id,))
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._conn.execute("INSERT OR IGNORE INTO gone (session, fact_id) SELECT DISTINCT session, fact_id FROM "
+                               "recalled WHERE fact_id = ? AND substr(session, -length(?)) = ?",
+                               (fact_id, store, store))
+            self._conn.execute("DELETE FROM recalled WHERE fact_id = ? AND substr(session, -length(?)) = ?",
+                               (fact_id, store, store))
 
     def _prune(self, now: float) -> None:
         cutoff = now - _KEEP_DAYS * 86400
         self._conn.execute("DELETE FROM turns WHERE touched < ? OR session NOT IN (SELECT session FROM turns "
                            "ORDER BY touched DESC LIMIT ?)", (cutoff, _KEEP_SESSIONS))
         self._conn.execute("DELETE FROM recalled WHERE session NOT IN (SELECT session FROM turns)")
+        self._conn.execute("DELETE FROM gone WHERE session NOT IN (SELECT session FROM turns)")
         self._conn.execute("DELETE FROM attempts WHERE created < ?", (now - _ATTEMPT_DAYS * 86400,))
         self._conn.execute("DELETE FROM backoff WHERE until < ?", (cutoff,))  # an endpoint no longer called
         self._conn.execute("DELETE FROM rerank_speed WHERE at < ?", (cutoff,))

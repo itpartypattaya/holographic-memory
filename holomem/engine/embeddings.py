@@ -842,6 +842,10 @@ class VectorIndex:
         except sqlite3.OperationalError:
             return False
 
+    def comparable(self) -> int:
+        """How many current facts have a vector of this model made from their present text."""
+        return sum(1 for _, _, digest, made_from, size, _ in self._state() if made_from == digest and size > 0)
+
     def matrix(self, dim: int) -> tuple[list[int], object]:
         """(fact ids, their unit vectors as rows) of the current facts whose vector was made from their present text
         and has *dim* dimensions (the message's)."""

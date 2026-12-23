@@ -649,7 +649,7 @@ class Tools:
         for gone in (fact_id, *result.get("merged_copies", ())):
             self.retriever.drop_cached(gone)
             if self.state is not None:
-                self.state.forget_fact(gone)
+                self.state.forget_fact(gone, str(self.memory.path))
         try:  # the engine's triggers took the attempts that offered it: their links go too
             journal.forget_links(self.memory, self.state)
         except Exception as exc:  # noqa: BLE001 - a stale link only makes explain say not_recorded

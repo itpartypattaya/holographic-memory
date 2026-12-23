@@ -174,6 +174,24 @@ class Memory:
             logger.warning("holomem: search by meaning skipped (%s)", type(exc).__name__)
             return None
 
+    def meanings_of(self, parts: list[str], query: str, whole: str):
+        """meaning_of for each of *parts* (the sentences *query* was split into), from one request; None as there."""
+        from .engine import embeddings
+        from .engine.screen import _secret_in
+
+        if self.embedder is None or _secret_in(whole) or not embeddings.worth_asking(query, before_turn=True):
+            return None
+        try:
+            if not self.embedder.usable():
+                return None
+            vectors = self.embedder.embed(parts)
+            found = self.retriever.meanings(vectors, self.embedding.tag, self.embedding.weight) if vectors else None
+            # the endpoint began to answer in another size: only the vectors made since can be compared
+            return found if found and len(found[0].sims) >= embeddings.MIN_VECTORS_FOR_Z else None
+        except Exception as exc:  # noqa: BLE001 - named by kind: a message may quote a fact
+            logger.warning("holomem: search by meaning skipped (%s)", type(exc).__name__)
+            return None
+
     def pending_vectors(self) -> dict:
         """{facts_with_vector, waiting, never_sent} for the current model; {} when search by meaning is off."""
         from .engine.screen import _sendable

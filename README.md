@@ -44,6 +44,11 @@ for this message (search by meaning on), or because the message names someone it
 the recall screen (no credential, no instruction, no hidden markup) and the repeat window; with
 [rescoring](#rescoring-optional) on, one more model orders what is left and cuts its tail.
 
+What the agent was shown is kept up to date. When another session changes, corrects, ends, merges or deletes a fact this
+session was shown, the next message (not a bare "ok") brings one line about it with its present text, at most five such
+lines at a time. A change made in this very session is told too: the memory server does not know which chat it writes
+for. After the client compacts the conversation, the facts shown before count as not shown, so they can come again.
+
 Two filters keep stray facts out, both measured on a live store and both judged by search by meaning:
 
 - **One ordinary shared word.** In a small store an everyday word ("now", "me", "after") is held by one fact only and
@@ -444,6 +449,14 @@ minutes for facts other sessions stored. `holomem embed` makes all missing ones 
 within `embedding_timeout`; if the endpoint fails, hooks stop asking for five minutes. Turning `embeddings` off
 deletes the stored vectors: nothing an outside model derived from your facts stays in the file.
 
+A message of several sentences over 500 characters is compared sentence by sentence, in the same one request, and up to
+three facts that stand out for one of its sentences are recalled in place of the usual five. Its words and names bring
+nothing by themselves there: in a long text most are said in passing. Measured on real long messages with a question in
+the middle, this finds the wanted fact several times as often and brings far fewer stray ones; most such questions still
+find nothing, and `memory_search` is there for them. The first 4000 characters of such a message are sent (of a message
+taken whole, 2000). With fewer than 20 vectors, `embedding_prefetch_facts = 0` or an endpoint that is down, long
+messages are recalled as short ones are.
+
 | Key | Default | What it does |
 |-----|---------|--------------|
 | `embeddings` | `false` | search by meaning on |
@@ -522,8 +535,8 @@ Models: `jina-reranker-v2-base-multilingual` (CC BY-NC 4.0: fine for personal me
 | `self_names` | `[]` | the names of the person the memory belongs to (`["Mark", "Mark Stone"]`): named in passing, they pull no facts by name alone |
 | `auto_extract` | `false` | store your sentences that state a preference or decision ("I prefer…", "we decided…", in English, Russian, Chinese) from each prompt, at trust 0.4 |
 | `prefetch_min_coverage` | `0.3` | how much of a message a fact must match to be recalled |
-| `prefetch_repeat_turns` | `6` | turns before the same fact is recalled again in a session |
-| `prefetch_max_facts` | `5` | facts recalled by words before a turn (plus up to two by a name, and by meaning) |
+| `prefetch_repeat_turns` | `6` | turns before the same fact is recalled again in a session (a compacted conversation starts anew) |
+| `prefetch_max_facts` | `5` | facts recalled by words before a turn (plus up to two by a name, and by meaning); a long message with search by meaning on brings three at most |
 | `prefetch_max_tokens` | `0` | a budget for the recalled block; a line that does not fit is left out whole |
 | `prefetch_line_chars` | `600` | how many characters of a fact its recalled line shows; a longer one is cut and ends in "…" (`memory_search` returns it whole). `0`: never cut. A fixed 300 before 0.19.0; with a small `prefetch_max_tokens` a long fact that used to go in cut may now be left out |
 | `recall_source` | `off` | `short`: each recalled line says when, by which agent and whether in this project |
