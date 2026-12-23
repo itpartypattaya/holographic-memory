@@ -556,9 +556,13 @@ key, never its value. An unknown key is a warning in `holomem status`.
 
 A hook never blocks your prompt. Any failure (a locked or broken store, bad settings, unexpected input, an embeddings
 or rescoring endpoint that is down or slow) means no recalled facts this turn, none by meaning, or the order of
-rescoring off, and exit code 0; the reason, by its kind only, goes to `~/.holographic/holomem.log`. About 0.9 s per
-prompt on a 300-fact store on a 2020 laptop, most of it starting Python and numpy, plus one embeddings request when
-search by meaning is on; the MCP server keeps the store open, so tool calls take milliseconds after the first.
+rescoring off, and exit code 0; the reason, by its kind only, goes to `~/.holographic/holomem.log`. A prompt costs
+about 1.2 s of processor time on a 2020 laptop, with 350 facts as with 2,000, most of it starting Python, numpy and
+the secrets filter, plus one embeddings request when search by meaning is on; the MCP server keeps the store open, so
+tool calls take milliseconds after the first. The store keeps the word analysis of each fact beside it, so a new
+process does not make it again; the first prompts after an update of holomem make it anew and take a few seconds
+longer. It goes with the fact when the fact is forgotten or its text changes, and is not kept for a text that looks
+like it holds a secret.
 Optional work (meaning, rescoring, the journal's receipt, `auto_extract`) takes only what the deadline leaves, so a
 slow endpoint never costs the block itself. A hook its deadline cut, or a search by meaning or rescoring call skipped
 for lack of time, logs each step's time (`open 0.20 s, turn 0.01 s, meaning …`): a busy store, a slow endpoint and a

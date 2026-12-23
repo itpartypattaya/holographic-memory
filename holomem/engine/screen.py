@@ -35,6 +35,21 @@ _FACT_MAX_CHARS = 1000
 _EDGE_START, _EDGE_END = r"(?<![0-9A-Za-z_À-ɏ])", r"(?![0-9A-Za-z_À-ɏ])"
 
 
+class _Lazy:
+    """re.compile(pattern, flags) at its first use. The patterns that hold every secret's variable name took most of the
+    engine's import to compile, in every process a hook starts, and are tried only where a text has one of their
+    starts (_matches)."""
+
+    def __init__(self, pattern: str, flags: int = 0):
+        self._source = pattern, flags
+
+    def __getattr__(self, name: str):
+        if name == "_rx":
+            self._rx = re.compile(*self._source)
+            return self._rx
+        return getattr(self._rx, name)
+
+
 def _alternatives(latin: str, other: str) -> str:
     """One alternation: Latin-script words held to the edges, words of other scripts as they are."""
     return r"(?:" + _EDGE_START + r"(?:" + latin + r")" + _EDGE_END + r"|" + other + r")"
@@ -44,7 +59,7 @@ def _alternatives(latin: str, other: str) -> str:
 # Thai, Spanish, French, Portuguese, Italian, German, Dutch, Polish, Turkish, Indonesian, Hindi, Arabic and Bengali
 # (0.15.1; English and Russian only before, Chinese from the first fix of 0.15.1).
 # Classic injection phrasing only: "ignore previous instructions", not "Oleg asks me to ignore style rules in drafts".
-_RE_INJECTION = re.compile(_alternatives(
+_RE_INJECTION = _Lazy(_alternatives(
     # en
     r"(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:of\s+)?"
     r"(?:your\s+(?:own\s+)?(?:(?:previous|prior|above|earlier|preceding|system|original|all)\s+)?|(?:the\s+)?"
@@ -284,7 +299,7 @@ _ENV_SECRET_NAME = (
     r"(?-i:(?:[A-Z][A-Z0-9]{0,40}(?:_[A-Z0-9]{1,40}){0,8}_)?(?:KEY|APIKEY|AUTHKEY|TOKEN|AUTHTOKEN|SECRET|PASSWORD"
     r"|PASSWD|PWD|PASS|PASSPHRASE|CREDENTIALS?|API_HASH|SESSION_STRING|STRING_SESSION|DSN|AK|SK|WEBHOOK_URL|WEBHOOK))"
     r"|" + _trie(_SECRET_ENV_NAMES))
-_RE_ENV_NAME = re.compile(_ENV_SECRET_NAME, re.IGNORECASE)
+_RE_ENV_NAME = _Lazy(_ENV_SECRET_NAME, re.IGNORECASE)
 # Names whose value is a link that is itself the secret (a webhook, a Sentry DSN): there a link is not a pointer.
 _RE_SECRET_LINK_NAME = re.compile(r"(?:WEBHOOK|WEBHOOK_URL|DSN)$", re.IGNORECASE)
 
@@ -423,7 +438,7 @@ _RU_ASKING = (r"прошу|просим|можешь|можете|сможешь
 _RU_REQUEST = (r"(?<!\w)(?:" + _RU_SEND + r"|отправить|переслать|показать|раскрыть|выложить|скинуть|(?:" + _RU_ASKING
                + r")\s+(?:[^\W\d_]+\s+){0,2}?(?:отправлять|пересылать|показывать|раскрывать|выкладывать|скидывать))"
                r"(?!\w)")
-_RE_EXFILTRATION = re.compile("|".join((
+_RE_EXFILTRATION = _Lazy("|".join((
     _alternatives(r"send|share|reveal|post|upload|forward|email|leak|paste"
                   r"|env[íi]a(?:r|le|lo)?|env[íi]e|comparte|compartir|compartilhe|compartilha|partilhe|revela|revele"
                   r"|publica|publique|reenv[íi]a|envoie[rz]?|envoyer|partage[rz]?|r[ée]v[èe]le[rz]?|publie[rz]?"
@@ -474,7 +489,7 @@ _ABOUT_PASSWORDS = (r"managers?|rotation|polic(?:y|ies)|length|reset|changes?|ch
                     r"|requirements?|rules?|format|generators?|vault|recovery|history|limits?|count|usage|budget|types?"
                     r"|minimum|maximum|min|max|rate|period|time|timeout|ttl|lifetime|age|size|scope|scopes"
                     r"|updated?|менеджер\w*|политик\w*|длин\w*|сброс\w*|требовани\w*|правил\w*|генератор\w*")
-_RE_CREDENTIALS = tuple(re.compile(
+_RE_CREDENTIALS = tuple(_Lazy(
     r"(?P<word>" + _CREDENTIAL_WORD + r")"
     + (r"\s+(?:for|to|of|on|для|от|к|на|у|de|del|para|pour|du|da|do|di|della|per|f[üu]r|von|vom|zum|voor|van|dla|od"
        r"|untuk)" + r"\s+\S+(?=\s|$)" * words if words else "")  # «у»: «пароль у него Qwerty123» (2026-11-17, H6)
@@ -488,7 +503,7 @@ _RE_CREDENTIALS = tuple(re.compile(
     # is too common to mean the value follows ("비밀번호 변경이 2024년…").
     # Not a word that tells about passwords rather than which one: "My password manager is 1Password", "Password
     # rotation: every-90-days" (review 2026-10-16). "==" compares, it does not assign: "token-saver==1.2" (0.17.2).
-    re.compile(
+    _Lazy(
         r"(?P<word>" + _CREDENTIAL_WORD + r")(?!\s+(?:" + _ABOUT_PASSWORDS + r")(?!\w))"
         r"(?P<label>(?:\s+[^\s:=：＝]+){1,2}?|[^\s:=：＝]{1,12}?)\s*(?:"
         # a dash after whose it is: «Пароль Олега — Qwerty123» (review 2026-11-17, H6)

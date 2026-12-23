@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .store import MemoryStore
 
-from . import holographic as hrr
+from . import analyses, holographic as hrr
 from . import text as _text
+from .analyses import FactAnalysis
 from .embeddings import Meaning, VectorIndex
 from .history import CLOSED, error_kind, version_state
 from .text import (CJK_NEGATORS, CLAIM_WORDS, CONTRASTIVE, NEGATORS, UNSEGMENTED, analyze, content_chars,
@@ -102,10 +103,11 @@ def _capitalized(text: str, inner: bool) -> str:
     return "".join(out) + (text or "")[last:]
 
 
-def _name_forms(analysis) -> frozenset:
-    """Keys of a fact's words read as names (text.name_forms): the short stems a plain text drops, by which a case
-    form of a known name is found in it («Яны» holds «ян»). Not its function words: «и» is no form of «Ия»."""
-    return frozenset().union(*(name_forms(w.text) for w in analysis.words if not w.stop and not w.identifier))
+def _holds_name(probe: frozenset, fact: FactAnalysis) -> bool:
+    """Does a fact hold a word that, read as a name (text.name_forms), has a key of *probe*: the short stems a plain text
+    drops, by which a case form of a known name is found in it («Яны» holds «ян»). Not its function words: «и» is no
+    form of «Ия» (FactAnalysis.names)."""
+    return fact.may_hold(_text.probes(probe)) and not probe.isdisjoint(fact.names)
 
 
 def _fact_text(fact: dict) -> str:
@@ -212,9 +214,10 @@ class FactRetriever:
         if hrr_weight > 0 and not hrr.has_numpy():  # redistribute weights without numpy
             fts_weight, jaccard_weight, hrr_weight = 0.6, 0.4, 0.0
         self.fts_weight, self.jaccard_weight, self.hrr_weight = fts_weight, jaccard_weight, hrr_weight
-        # row id -> (text, Analysis), for word-level scans: one cache for the current facts, one for versions
+        # row id -> (text, FactAnalysis), for word-level scans: one cache for the current facts, one for versions
         self._current = _Corpus("facts", (), "facts_fts", "fact_id", {})
         self._version_cache: dict[int, tuple[str, object]] = {}
+        self._unkept: dict[int, tuple] = {}  # fact_id -> a row for store.put_analyses (keep_analyses)
         self._glued_cache: tuple | None = None  # (facts_version, _glued_rows of the current facts)
         self._vectors: VectorIndex | None = None  # search by meaning, built on first use
         # prefetch_clause_coverage (an experiment, off by default): relevant() gives a fact it left out a second look
@@ -231,6 +234,48 @@ class FactRetriever:
             source = _AS_OF_SOURCE_PLAIN
         return _Corpus(source, (self.store.default_trust, day, day), "fact_versions_fts", "version_id",
                        self._version_cache)
+
+    # -- the facts' word analyses ----------------------------------------------------------------------------------
+
+    def analysis(self, fact: dict) -> FactAnalysis:
+        """What a fact's text and tags are compared by (_fact_text): the store's own analysis of a current fact, or one
+        made now. A version of the past (search_as_of) is analysed once per process."""
+        text = _fact_text(fact)
+        if "version_id" in fact:
+            hit = self._version_cache.get(fact["version_id"])
+            if hit is None or hit[0] != text:
+                hit = self._version_cache[fact["version_id"]] = (text, FactAnalysis.of(text))
+            return hit[1]
+        hit = self._current.cache.get(fact["fact_id"])
+        if hit is None or hit[0] != text:
+            self._read_analyses([(fact["fact_id"], fact.get("content", ""), fact.get("tags"))])
+            hit = self._current.cache[fact["fact_id"]]
+        return hit[1]
+
+    def _read_analyses(self, facts) -> None:
+        """The analyses of current *facts* (fact_id, content, tags) into the cache: those the store keeps, whole and made by
+        these rules from this very text; the others are made now, for keep_analyses. Of many (the first message after an
+        update, an import) every 32 are kept on the way, so a hook its deadline cuts leaves the next one less to do."""
+        rules = analyses.rules()
+        kept = self.store.analyses([fact_id for fact_id, _, _ in facts])
+        for fact_id, content, tags in facts:
+            text = f'{content} {tags or ""}'
+            digest, *said = kept.get(fact_id) or (None,)
+            analysis = FactAnalysis(*said) if said else None
+            if analysis is None or digest != analyses.digest(rules, text, analysis):
+                analysis = FactAnalysis.of(text)
+                if not analyses.secret(text):
+                    self._unkept[fact_id] = (fact_id, content, tags, analyses.digest(rules, text, analysis),
+                                             analysis.text, analysis.seamed, analysis.raw)
+                    if len(self._unkept) % 32 == 0:
+                        self.keep_analyses()
+            self._current.cache[fact_id] = (text, analysis)
+
+    def keep_analyses(self) -> None:
+        """Hand the analyses made since the last call to the store, for the next process. A busy store keeps them for the
+        next call. Recall calls it beside a block it gives: a message that brings nothing writes nothing."""
+        if self._unkept and self.store.put_analyses(list(self._unkept.values())):
+            self._unkept.clear()
 
     def _atom(self, word: str):
         return hrr.encode_atom(word, self.hrr_dim)
@@ -274,7 +319,7 @@ class FactRetriever:
         # weighted share of the query they hold, which counts the root at _DERIV_WEIGHT (as as_of always is).
         if corpus is not self._current:
             self._corpus_rank(query, terms, list(candidates.values()), category, min_trust, corpus)
-        elif roots and any(0.0 < t.match(analyze(_fact_text(f))) < 1.0
+        elif roots and any(0.0 < t.match(self.analysis(f)) < 1.0
                            for f in candidates.values() for t in terms):
             self._coverage_rank(query, terms, list(candidates.values()))
         return self._rerank(query, list(candidates.values()), limit, meaning if corpus is self._current else None)
@@ -294,7 +339,7 @@ class FactRetriever:
         total = sum(weight.values()) + sum(1 for t in terms if not df[t]) * (min(weight.values()) if weight else 0.0)
         grams, zh = query_grams(query), is_chinese(query or "")
         for fact in candidates:
-            analysis = analyze(_fact_text(fact))
+            analysis = self.analysis(fact)
             share = sum(w * t.match(analysis) for t, w in weight.items()) / total if total else 0.0
             fact["fts_rank"] = max(share, gram_coverage(grams, analysis, zh) if grams else 0.0)
 
@@ -309,7 +354,7 @@ class FactRetriever:
         total = sum(weight.values()) + sum(1 for t in terms if not df[t]) * min(weight.values())
         grams, zh = query_grams(query), is_chinese(query or "")
         for fact in candidates:
-            analysis = analyze(_fact_text(fact))
+            analysis = self.analysis(fact)
             share = sum(w * t.match(analysis) for t, w in weight.items()) / total
             fact["fts_rank"] = max(share, gram_coverage(grams, analysis, zh) if grams else 0.0)
 
@@ -342,21 +387,21 @@ class FactRetriever:
         undetermined = [e for fact_id, e in maybe.items() if fact_id not in known]
         return {"as_of": day, "results": held[:limit], "undetermined": undetermined[:limit]}
 
-    @staticmethod
-    def _contains_a_term(terms, fact: dict, exact: bool = False) -> bool:
+    def _contains_a_term(self, terms, fact: dict, exact: bool = False) -> bool:
         """A stem prefix ("contra"*) also matches other words: keep a candidate only when it really contains a query
         term (same word, same stem, the same identifier with word boundaries, or, unless *exact*, a word of the same
         root)."""
         if not terms:
             return True
-        analysis = analyze(_fact_text(fact))
+        analysis = self.analysis(fact)
         return any(t._exact(analysis) if exact else t.found_in(analysis) for t in terms)
 
     def _texts(self, category: str | None = None, min_trust: float | None = None,
-               corpus: _Corpus | None = None) -> list[tuple[int, float, object]]:
-        """(row id, trust, Analysis) of every fact (or version) passing the filters. The rows are read on every call
-        (the table is the truth; another process may have written); a row is analysed again only when its text
-        changed, so the first scan after start analyses every fact and later ones only what changed."""
+               corpus: _Corpus | None = None) -> list[tuple[int, float, FactAnalysis]]:
+        """(row id, trust, FactAnalysis) of every fact (or version) passing the filters. The rows are read on every call
+        (the table is the truth; another process may have written); the first scan after start reads the analyses the
+        store keeps, and only a text that has none, or changed, is analysed (_read_analyses). Versions are analysed on
+        the first scan of each process."""
         corpus = corpus or self._current
         where = [c for c, on in (("f.trust_score >= ?", min_trust is not None), ("f.category = ?", category)) if on]
         params = [p for p, on in ((min_trust, min_trust is not None), (category, category)) if on]
@@ -364,11 +409,16 @@ class FactRetriever:
                                + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY rid",
                                [*corpus.params, *params])
         cache, out = corpus.cache, []
-        for row in rows:
-            text = f'{row["content"]} {row["tags"] or ""}'
+        texts = [f'{row["content"]} {row["tags"] or ""}' for row in rows]
+        if corpus is self._current:
+            new = [(row["rid"], row["content"], row["tags"]) for row, text in zip(rows, texts)
+                   if cache.get(row["rid"], ("",))[0] != text]
+            if new:
+                self._read_analyses(new)
+        for row, text in zip(rows, texts):
             hit = cache.get(row["rid"])
-            if hit is None or hit[0] != text:
-                hit = cache[row["rid"]] = (text, analyze(text))
+            if hit is None or hit[0] != text:  # a version
+                hit = cache[row["rid"]] = (text, FactAnalysis.of(text))
             out.append((row["rid"], row["trust_score"], hit[1]))
         if corpus is self._current and not where and len(cache) > len(out) + 1024:  # deleted facts: only an
             kept = {fact_id: cache[fact_id] for fact_id, _, _ in out}  # unfiltered read of the facts sees every one
@@ -451,8 +501,8 @@ class FactRetriever:
                 out.append((rid, trust, analysis, found))
         return out
 
-    def _glued_rows(self, corpus: _Corpus) -> list[tuple[int, float, str, object]]:
-        """(row id, trust, category, Analysis) of the facts where a letter or digit touches unsegmented script: few or
+    def _glued_rows(self, corpus: _Corpus) -> list[tuple[int, float, str, FactAnalysis]]:
+        """(row id, trust, category, FactAnalysis) of the facts where a letter or digit touches unsegmented script: few or
         none in most stores. Reading every fact's text takes milliseconds per thousand facts, too slow for every
         message, so for the current facts the list is kept until a fact's text may have changed (facts_version)."""
         version = self.store.facts_version() if corpus is self._current else None
@@ -464,7 +514,8 @@ class FactRetriever:
         for row in rows:
             text = f'{row["content"]} {row["tags"] or ""}'
             if UNSEGMENTED.search(text):
-                analysis = analyze(text)
+                analysis = self.analysis({"fact_id": row["rid"], "content": row["content"], "tags": row["tags"]}) \
+                    if corpus is self._current else FactAnalysis.of(text)
                 if _GLUED.search(analysis.text):
                     out.append((row["rid"], row["trust_score"], row["category"], analysis))
         if version is not None:
@@ -540,7 +591,7 @@ class FactRetriever:
         query_vec = None  # bind(encode_text(query), ROLE_CONTENT): the shape a fact's content is stored in
         decays = self.decays(candidates) if self.half_life > 0 else None
         for i, fact in enumerate(candidates):
-            jaccard = self._jaccard_similarity(query_tokens, content_stems(_fact_text(fact)))
+            jaccard = self._jaccard_similarity(query_tokens, self.analysis(fact).stems)
             hrr_sim = 0.5  # neutral
             fact_vec = self._phases(fact["hrr_vector"]) if self.hrr_weight > 0 and fact.get("hrr_vector") else None
             if fact_vec is not None:
@@ -608,7 +659,7 @@ class FactRetriever:
         sentence, in any word form (or among the fact's keywords), and every known entity the message mentions? In
         meaning "When is Peter's birthday?" is as close to "Lena's birthday is on June 3" as a paraphrase is to its
         fact (calibration 2026-10-14); only the name tells them apart."""
-        analysis, capitals = analyze(_fact_text(fact)), None
+        analysis, capitals = self.analysis(fact), None
         for name in _inner_names(query):
             terms = query_terms(name)
             if not terms or any(t.found_in(analysis) for t in terms):
@@ -951,7 +1002,7 @@ class FactRetriever:
             pairs = [(g, w) for g, w in grams if len(g.replace(_text.SEAM, "")) > 1]  # not the one-character words
             char_total = sum(char_weights.values())
             for f in candidates:
-                analysis = analyze(_fact_text(f))  # lower-cased and folded
+                analysis = self.analysis(f)  # lower-cased and folded
                 chars = zh_char_text(grams, analysis) if zh else analysis.text  # not the halves of a split pair
                 char_cov = sum(w for c, w in char_weights.items() if c in chars) / char_total if char_total else 0.0
                 # a Chinese one-character word (猫) never recalls alone: a pair of the question is there too, or
@@ -966,7 +1017,7 @@ class FactRetriever:
         identifiers = [t for t in terms if t.identifier and t not in numbers]
         if identifiers:  # "qx-vps" inside Chinese text: the character overlap must not stand in for the host
             gram_kept = [f for f in gram_kept
-                         if any(t.found_in(analyze(_fact_text(f))) for t in identifiers)]
+                         if any(t.found_in(self.analysis(f)) for t in identifiers)]
         if not terms or not candidates:
             return gram_kept
         total_facts = max(self.store.count_facts(), 1)
@@ -976,7 +1027,7 @@ class FactRetriever:
         scan_df = {t: sum(1 for _, _, a in texts if t.found_in(a)) for t in scan}
         # A form of a name the store knows is held by the facts that hold any form of it («Яне» by «у Яны балет»),
         # which the FTS index cannot count (it finds "яне"*, not "яны"); counted over the texts, as a scan term is.
-        scan_df.update({t: sum(1 for _, _, a in texts if t.found_in(a) or not probe.isdisjoint(_name_forms(a)))
+        scan_df.update({t: sum(1 for _, _, a in texts if t.found_in(a) or _holds_name(probe, a))
                         for t, probe in named.items()})
         index_df = self._doc_freqs([t for t in terms if t not in scan_df])  # the scan counts its terms itself
         weights, unknown, freq = {}, [], {}
@@ -1001,7 +1052,7 @@ class FactRetriever:
 
         def by_name(term, analysis) -> bool:
             """A form of a name the store knows, in a fact holding another form of it: «Яне» in «у Яны балет»."""
-            return term in named and not named[term].isdisjoint(_name_forms(analysis))
+            return term in named and _holds_name(named[term], analysis)
 
         def held_by_others(term) -> bool:
             if term not in held:
@@ -1010,7 +1061,7 @@ class FactRetriever:
 
         kept, left_out = [], []
         for fact in candidates:
-            analysis = analyze(_fact_text(fact))
+            analysis = self.analysis(fact)
             if identifiers and not any(t.found_in(analysis) for t in identifiers):
                 continue  # a message naming pve-01 or v0.21.6 is about that, not about pve-010
             strength = {t: t.match(analysis) for t in weights}  # 1.0 the word itself, _DERIV_WEIGHT its root

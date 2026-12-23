@@ -111,6 +111,26 @@ CREATE TABLE IF NOT EXISTS fact_embeddings (
 );
 """
 
+# The word analysis of each current fact's text (analyses.py), so a process started for one prompt need not make it
+# again; made by whoever reads a fact without one. The words of the fact are in it: the triggers, which are part of the
+# file, take it out with the fact or its text in the same transaction, whichever program or older version writes. An
+# older version reads the store as before.
+_ANALYSES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS fact_analyses (
+    fact_id INTEGER PRIMARY KEY,
+    digest  TEXT NOT NULL,  -- of the rules, the fact's text and the rest of the row: any other row is not read
+    folded  TEXT NOT NULL,
+    seamed  TEXT NOT NULL,
+    data    TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS fact_analyses_ad AFTER DELETE ON facts BEGIN
+    DELETE FROM fact_analyses WHERE fact_id = old.fact_id;
+END;
+CREATE TRIGGER IF NOT EXISTS fact_analyses_au AFTER UPDATE OF content, tags ON facts BEGIN
+    DELETE FROM fact_analyses WHERE fact_id = old.fact_id;
+END;
+"""
+
 SCHEMA_VERSION = 2  # 1 = 0.1.x-0.3.x layout, 2 = + meta, entities.name_key, entity_aliases
 # The rules entities are guessed from a fact's text by (meta.entity_rules; none recorded = 1, before 0.16.0). A store
 # indexed under older rules is rebuilt on a writer's first open (rebuild_entity_index), up to the fact count below; a
@@ -248,7 +268,8 @@ class MemoryStore(EntityMixin, HistoryMixin, ExperienceMixin):
         by the user) and the tombstones of deleted names. The entity index is rebuilt after the migration, by
         _maybe_rebuild_entities. An older version reads such a store as before; one that writes to it as well may
         create a deleted name again from a new fact's text (its next open by this version does not notice that)."""
-        self._conn.executescript(HISTORY_SCHEMA + _EMBEDDINGS_SCHEMA + _ENTITY_SCHEMA + VERSION_NAMES_TRIGGERS)
+        self._conn.executescript(HISTORY_SCHEMA + _EMBEDDINGS_SCHEMA + _ANALYSES_SCHEMA + _ENTITY_SCHEMA
+                                 + VERSION_NAMES_TRIGGERS)
         with self._tx():
             if "source" not in {r[1] for r in self._conn.execute("PRAGMA table_info(entity_aliases)")}:
                 # 0.16.0. 'legacy': written before, or by an older release since; nothing says whether someone gave it
@@ -594,6 +615,51 @@ class MemoryStore(EntityMixin, HistoryMixin, ExperienceMixin):
             with self._tx():
                 return max(self._write("DELETE FROM fact_embeddings").rowcount, 0)
 
+    # -- the word analysis of the facts (analyses.py) ---------------------------------------------------------------
+
+    def analyses(self, fact_ids) -> dict:
+        """{fact_id: (digest, folded, seamed, data)} of the rows kept for *fact_ids*; {} in a file no writer of this
+        version has opened, or when they cannot be read: they are made again then."""
+        ids = [int(i) for i in fact_ids]
+        try:
+            if len(ids) > 500:  # most of the store
+                wanted = set(ids)
+                return {r[0]: tuple(r)[1:] for r in self.read("SELECT fact_id, digest, folded, seamed, data "
+                                                              "FROM fact_analyses") if r[0] in wanted}
+            return {r[0]: tuple(r)[1:] for r in self.read(
+                "SELECT fact_id, digest, folded, seamed, data FROM fact_analyses WHERE fact_id IN "
+                f"({','.join('?' * len(ids))})", ids)}
+        except sqlite3.Error as exc:
+            logger.debug("holographic: kept analyses not read (%s)", error_kind(exc))
+            return {}
+
+    def put_analyses(self, rows) -> bool:
+        """Keep (fact_id, content, tags, digest, folded, seamed, data) rows, each only while the fact still says that
+        text: one forgotten or changed since it was read leaves nothing. Without waiting on another process
+        (_unwaited); False when nothing was written. A store opened to read (migrate=False) writes none."""
+        return bool(self._entry.get("migrated")) and self._unwaited(
+            "INSERT OR REPLACE INTO fact_analyses (fact_id, digest, folded, seamed, data) "
+            "SELECT f.fact_id, ?4, ?5, ?6, ?7 FROM facts f WHERE f.fact_id = ?1 AND f.content = ?2 AND f.tags IS ?3",
+            rows, "analyses of facts not kept")
+
+    def _unwaited(self, sql: str, rows, what: str) -> bool:
+        """*sql* for each of *rows* in one transaction without waiting on another process's write lock (busy timeout 0
+        for this write only), and without facts_version moving here: for what recall writes beside its answer. False
+        when it was not written: *what*, said in the log with the reason."""
+        with self._lock:
+            self._conn.execute("PRAGMA busy_timeout = 0")
+            try:
+                before = self._conn.total_changes
+                with self._tx():
+                    self._conn.executemany(sql, rows)
+                self._entry["counted"] = self._entry.get("counted", 0) + self._conn.total_changes - before
+                return True
+            except sqlite3.Error as exc:
+                logger.debug("holographic: %s (%s)", what, error_kind(exc))
+                return False
+            finally:
+                self._conn.execute("PRAGMA busy_timeout = 10000")
+
     def list_facts(self, category: str | None = None, min_trust: float = 0.0, limit: int = 50) -> list[dict]:
         """Browse facts ordered by trust_score descending, optionally filtered by category / min trust."""
         category_clause = "AND category = ? " if category is not None else ""
@@ -608,8 +674,8 @@ class MemoryStore(EntityMixin, HistoryMixin, ExperienceMixin):
 
     def facts_version(self) -> tuple:
         """A key that changes whenever a fact's text may have: a write on this connection other than the recall
-        counts (total_changes less those), a rollback (generation) or a commit by another connection (PRAGMA
-        data_version). For caches of what the facts hold: the recall counts are written every few searches."""
+        counts and the analyses kept (total_changes less those), a rollback (generation) or a commit by another
+        connection (PRAGMA data_version). For caches of what the facts hold: the recall counts are written every few searches."""
         with self._lock:
             return (self._entry.get("generation", 0), self._conn.total_changes - self._entry.get("counted", 0),
                     self._one("PRAGMA data_version")[0])
@@ -656,19 +722,8 @@ class MemoryStore(EntityMixin, HistoryMixin, ExperienceMixin):
                 if isinstance(i, int) and not isinstance(i, bool) and isinstance(n, int) and n > 0]
         if not rows:
             return True
-        with self._lock:
-            self._conn.execute("PRAGMA busy_timeout = 0")
-            try:
-                before = self._conn.total_changes
-                with self._tx():
-                    self._conn.executemany("UPDATE facts SET retrieval_count = retrieval_count + ? WHERE fact_id = ?", rows)
-                self._entry["counted"] = self._entry.get("counted", 0) + self._conn.total_changes - before
-                return True
-            except sqlite3.OperationalError as exc:
-                logger.debug("holographic: recall counts deferred (%s)", error_kind(exc))
-                return False
-            finally:
-                self._conn.execute("PRAGMA busy_timeout = 10000")
+        return self._unwaited("UPDATE facts SET retrieval_count = retrieval_count + ? WHERE fact_id = ?", rows,
+                              "recall counts deferred")
 
     def record_feedback(self, fact_id: int, helpful: bool) -> dict:
         """Adjust trust asymmetrically: helpful -> +0.05 and helpful_count += 1; unhelpful -> -0.10.
