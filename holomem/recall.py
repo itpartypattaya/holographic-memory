@@ -157,7 +157,7 @@ def _source_suffix(src: dict | None, ctx: Context) -> str:
     return f" ({' · '.join(parts)})" if parts else ""
 
 
-def _lone_word_off_topic(query: str, fact: dict, meaning) -> bool:
+def _lone_word_off_topic(query: str, fact: dict, meaning, analysis) -> bool:
     """A fact the words let in by one shared word that meaning does not back: not about the message. *meaning* None
     (search by meaning is on but down this turn: the endpoint failed or is paused, no time was left): one such word is
     not enough, nothing can back it, a fact without a vector too (seen live 2026-10-30, a timeout brought the blog
@@ -169,8 +169,8 @@ def _lone_word_off_topic(query: str, fact: dict, meaning) -> bool:
     Meaning tells them apart: such facts stood at z −0.25…+0.87 for their message, the facts one word rightly let in
     (a city, a name, a tool) at +1.28…+3.97. Kept, as the engine decided: two shared words, an identifier (pve-01,
     v0.21.6), a word that may be a name inside the sentence, a message of that one word ("Lisbon?"), a fact without a
-    vector of its present text."""
-    from .engine.retrieval import _fact_text, _inner_capitals
+    vector of its present text. *analysis*: what the fact is compared by (FactRetriever.analysis)."""
+    from .engine.retrieval import _inner_capitals
     from .engine.text import analyze, is_plain_number, query_terms
 
     fact_id = fact["fact_id"]
@@ -179,7 +179,6 @@ def _lone_word_off_topic(query: str, fact: dict, meaning) -> bool:
     terms = [t for t in query_terms(query) if t.word]
     # a number is no word of the message ("router 99" is a message of one word), unless there is nothing else
     terms = [t for t in terms if not is_plain_number(t.word)] or terms
-    analysis = analyze(_fact_text(fact))
     # the word itself, as the engine counts it: a root only adds to a word ("проверить" / "проверка" beside "после")
     matched = [t for t in terms if t.match(analysis) == 1.0]
     if len(terms) < 2 or len(matched) != 1 or matched[0].identifier:
@@ -374,7 +373,7 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
         gate = retriever.relevant(query, candidates, cfg.prefetch_min_coverage)
         trace.observe("coverage_admitted", gate)
         if meaning is not None or meaning_down:  # off or nothing to compare yet: as the engine decided
-            lone = {f["fact_id"] for f in gate if _lone_word_off_topic(query, f, meaning)}
+            lone = {f["fact_id"] for f in gate if _lone_word_off_topic(query, f, meaning, retriever.analysis(f))}
             trace.observe("rejected_lone_word", [f for f in gate if f["fact_id"] in lone])
             gate = [f for f in gate if f["fact_id"] not in lone]
         return [f for f in gate if admissible(f)]
@@ -506,6 +505,7 @@ def recall(memory: Memory, state: State, ctx: Context, prompt: str, budget: Budg
         store.add_retrieval_counts({f["fact_id"]: 1 for f in fresh})  # recall (record_retrievals waited 10 s)
     except Exception as exc:  # noqa: BLE001
         logger.debug("holomem: recall counts not written (%s)", type(exc).__name__)
+    retriever.keep_analyses()  # the facts analysed for this message, for the next hook's process; never waits
     budget.step("journal")
     attempt = journal.record(memory, state, ctx, "prefetch", fresh, trace, budget)
     return HEADER + "\n" + "\n".join(lines) + (f"{journal.ATTEMPT_PREFIX}{attempt}" if attempt else "")

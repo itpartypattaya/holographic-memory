@@ -22,6 +22,7 @@ across two words is not that pair (和服 in 我和服务员) and a one-characte
 from __future__ import annotations
 
 import io
+import json
 import logging
 import math
 import re
@@ -1462,8 +1463,26 @@ def _stop(word: str, script: str, votes: dict, sentence: bool) -> bool:
     return word in STOP["en"]
 
 
-@lru_cache(maxsize=1024)
-def analyze(text: str) -> Analysis:
+class _Token(NamedTuple):
+    raw: str  # lower-cased, as written
+    word: str  # folded
+    script: str
+    identifier: bool
+    extra: list  # the whole and the parts of a hyphenated word, and a word with its ending after an apostrophe
+
+
+class _Tokens(NamedTuple):
+    lowered: str
+    groups: list  # the pieces the words were read from
+    words: list  # _Token, in order
+    votes: dict  # Latin language -> its function words in the text
+    latin: int  # how many Latin words
+    langs: tuple
+    determined: bool
+
+
+def _tokens(text: str) -> _Tokens:
+    """The words of a text and the language of its Latin ones, before any stemming: all a name is read by (name_keys)."""
     lowered = _CONTROL.sub(" ", unicodedata.normalize("NFC", text or "")).lower().replace("’", "'")
     groups = []
     for token in lowered.split():
@@ -1484,6 +1503,23 @@ def analyze(text: str) -> Analysis:
     # newer languages and text of no determined language keep letters-only hyphenated tokens as identifiers ("qx-vps",
     # also in "qx-vps'de")
     compounds = determined and _HYPHEN_COMPOUNDS.issuperset(langs)  # every tied language ("de" is es/fr/pt/nl)
+    # Japanese spelling variants, and kanji kept as written: decided for the whole text, so every word of it folds as
+    # the text does ("申込" in "申込 締切 いつ？" has no kana of its own)
+    fold_word = _fold_ja if _KANA.search(lowered) else fold
+    words = []
+    for group in groups:
+        group, extra = _apostrophe(group, langs, determined) if "'" in group else (group, [])
+        raw, parts = _resolve_hyphen(group, langs, determined) if "-" in group else (group, [])
+        ident = is_identifier(raw)
+        if ident and compounds and "-" in raw and _letters_only(raw):
+            ident = False  # "week-end", "sexta-feira", "rendez-vous": a compound word, not a host name
+        words.append(_Token(raw, fold_word(raw), word_script(raw), ident, extra + parts))
+    return _Tokens(lowered, groups, words, votes, len(latin), langs, determined)
+
+
+@lru_cache(maxsize=1024)
+def analyze(text: str) -> Analysis:
+    lowered, groups, tokens, votes, latin, langs, determined = _tokens(text)
     english = determined and "en" in langs  # a tie ("on" is English and French) still includes English
     # Cyrillic is Russian for roots unless the text has letters Russian does not (Ukrainian, Belarusian): the Russian
     # suffix rules would join "головний" (main) with "гол" (goal)
@@ -1494,21 +1530,12 @@ def analyze(text: str) -> Analysis:
     german = determined and "de" in langs and "en" not in langs
     forms_lang = "" if not _LEMMA_FORMS else "de" if german else         "es" if determined and "es" in langs and "en" not in langs else ""  # "he went": English as much as Spanish
     heads, compound_mods, lemma_keys = set(), set(), set()
-    # Japanese spelling variants, and kanji kept as written: decided for the whole text, so every word of it folds as
-    # the text does ("申込" in "申込 締切 いつ？" has no kana of its own)
-    fold_word = _fold_ja if _KANA.search(lowered) else fold
     lang_keys = set()
     words, bag, keys, roots = [], set(), set(), set()
-    for group in groups:
-        group, extra = _apostrophe(group, langs, determined) if "'" in group else (group, [])
-        raw, parts = _resolve_hyphen(group, langs, determined) if "-" in group else (group, [])
-        extra += parts
-        word, script, ident = fold_word(raw), word_script(raw), is_identifier(raw)
-        if ident and compounds and "-" in raw and _letters_only(raw):
-            ident = False  # "week-end", "sexta-feira", "rendez-vous": a compound word, not a host name
+    for raw, word, script, ident, extra in tokens:
         unsegmented = UNSEGMENTED.search(raw) is not None
         word_langs = () if ident or unsegmented else langs if script == "latin" else _SCRIPT_LANGS.get(script, ())
-        is_stop = not ident and not unsegmented and _stop(word, script, votes, len(latin) >= 4)
+        is_stop = not ident and not unsegmented and _stop(word, script, votes, latin >= 4)
         written = _written(raw) if word_langs and (not _NATIVE.isdisjoint(word_langs) or "ı" in raw or "ł" in raw) \
             else word
         written = "" if written == word else written  # only a word whose letters folding changed is stemmed twice
@@ -1548,7 +1575,7 @@ def analyze(text: str) -> Analysis:
     # the suffix test of 0.6.0 ("katze" ends "familienkatze") stays for the words the dictionary knows nothing of
     unknown = frozenset(w for w in bag if de_parts(w) is None) if german and _DE_COMPOUNDS and _de_splitter() else None
     folded = _fold_text(lowered)
-    if fold_word is _fold_ja:
+    if _KANA.search(lowered):
         # A Japanese text also keeps its spelling as written, so a question in kanji only (not folded: it has no kana)
         # still meets it (締切 / 締切は明日), and, since such a question folds its kanji as Traditional Chinese
         # characters (締切 -> 缔切), that form of the written text too
@@ -1589,9 +1616,9 @@ def name_keys(name: str) -> tuple[tuple[frozenset, bool], ...]:
     themselves (and the English possessive): "Jean" is not mentioned by "jeans", "Rose" not by "roses". Names in
     other scripts match by their keys, which carry their inflections ("Маши" mentions "Маша", "لإيرما" "إيرما")."""
     out = []
-    for word in analyze(name).words:
-        forms = name_forms(word.text) if not word.identifier else frozenset()
-        out.append((forms, False) if forms else (frozenset({word.text, word.text + "'s"}), True))
+    for token in _tokens(name).words:  # not analyze: its stems in ten languages say nothing of a name
+        forms = name_forms(token.word) if not token.identifier else frozenset()
+        out.append((forms, False) if forms else (frozenset({token.word, token.word + "'s"}), True))
     return tuple(out)
 
 
@@ -2282,7 +2309,7 @@ def gram_coverage(grams: list[tuple[str, float]], text, words: bool = False, tot
     total = sum(w for _, w in grams) if total is None else total
     if not total:
         return 0.0
-    if not isinstance(text, Analysis):
+    if text is None or isinstance(text, str):
         folded = _fold_text((text or "").lower())
         text = Analysis((), frozenset(), frozenset(), folded, (), seamed=zh_seamed(folded) if words else "")
     if words and text.seamed:
@@ -2313,6 +2340,11 @@ def zh_char_text(grams: list[tuple[str, float]], analysis: Analysis) -> str:
 # FTS5 syntax characters (quotes, grouping, prefix, column filter, NOT/required). Never interpolated into a MATCH
 # expression: inside a token they split it into a phrase of the tokens unicode61 indexes ("pve-01" -> "pve 01").
 FTS_OPERATORS = str.maketrans({c: " " for c in '"()*^:-+'})
+
+
+def probes(keys) -> tuple:
+    """*keys* as FactAnalysis.may_hold looks for them: as they stand in a text, and as JSON writes them."""
+    return tuple({p for k in keys if k for p in (k, json.dumps(k, ensure_ascii=False)[1:-1])})
 
 
 @dataclass(frozen=True)
@@ -2430,6 +2462,13 @@ class Term:
             return ()
         return tuple(k for k in self.keys if len(k) >= 4)
 
+    @cached_property
+    def _probes(self) -> tuple:
+        """What match can meet a fact through, as strings (probes): each of its branches needs one of these in a set of the
+        fact or inside its text. A key added to match without its place here loses matches in stored facts."""
+        return probes({self.word, self.loose, self.short_loose, *self.keys, *self.roots, *self.lemmas, *self.head,
+                       *(k for keys in self.mod_parts for k in keys)})
+
     def found_in(self, fact: Analysis) -> bool:
         """Does a fact contain this term, exactly or through a word of the same root (see match)."""
         return self.match(fact) > 0.0
@@ -2437,7 +2476,11 @@ class Term:
     def match(self, fact: Analysis) -> float:
         """How a fact contains this term: 1.0 for the word itself, a shared key, the loose beginning or the same
         identifier; _DERIV_WEIGHT for a word of the same root ("ночные" / "ночь", "teacher" / "teaches") or the
-        short beginning of a middle-length Russian stem; 0.0 for none."""
+        short beginning of a middle-length Russian stem; 0.0 for none. *fact*: an Analysis, or a stored fact's
+        FactAnalysis (analyses.py), which says cheaply when it holds nothing of the term."""
+        may_hold = getattr(fact, "may_hold", None)
+        if may_hold is not None and not may_hold(self._probes):
+            return 0.0
         if self._exact(fact):
             return 1.0
         if self.identifier or len(self.tokens) != 1:

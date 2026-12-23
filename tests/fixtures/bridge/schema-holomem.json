@@ -1,6 +1,6 @@
 {
  "plugin": "holographic-memory",
- "version": "0.13.1",
+ "version": "0.20.0",
  "made_by": "scripts/bridge_schema_snapshot.py",
  "sqlite": "3.53.1",
  "tables": {
@@ -99,6 +99,46 @@
      "type": "TIMESTAMP",
      "notnull": false,
      "default": "CURRENT_TIMESTAMP",
+     "pk": 0
+    }
+   ]
+  },
+  "fact_analyses": {
+   "sql": "CREATE TABLE fact_analyses ( fact_id INTEGER PRIMARY KEY, digest TEXT NOT NULL, -- of the rules, the fact's text and the rest of the row: any other row is not read folded TEXT NOT NULL, seamed TEXT NOT NULL, data TEXT NOT NULL )",
+   "columns": [
+    {
+     "name": "fact_id",
+     "type": "INTEGER",
+     "notnull": false,
+     "default": null,
+     "pk": 1
+    },
+    {
+     "name": "digest",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "folded",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "seamed",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
+     "pk": 0
+    },
+    {
+     "name": "data",
+     "type": "TEXT",
+     "notnull": true,
+     "default": null,
      "pk": 0
     }
    ]
@@ -707,6 +747,14 @@
   }
  },
  "triggers": {
+  "fact_analyses_ad": {
+   "table": "facts",
+   "sql": "CREATE TRIGGER fact_analyses_ad AFTER DELETE ON facts BEGIN DELETE FROM fact_analyses WHERE fact_id = old.fact_id; END"
+  },
+  "fact_analyses_au": {
+   "table": "facts",
+   "sql": "CREATE TRIGGER fact_analyses_au AFTER UPDATE OF content, tags ON facts BEGIN DELETE FROM fact_analyses WHERE fact_id = old.fact_id; END"
+  },
   "fact_versions_ad": {
    "table": "fact_versions",
    "sql": "CREATE TRIGGER fact_versions_ad AFTER DELETE ON fact_versions BEGIN INSERT INTO fact_versions_fts(fact_versions_fts, rowid, content, tags) VALUES ('delete', old.version_id, old.content, old.tags); END"
@@ -751,6 +799,7 @@
   "entities": 0,
   "entity_aliases": 0,
   "entity_tombstones": 0,
+  "fact_analyses": 0,
   "fact_confirmations": 0,
   "fact_embeddings": 0,
   "fact_entities": 0,
