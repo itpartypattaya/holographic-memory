@@ -41,6 +41,14 @@ def _log_to_file(cfg: config.Config) -> None:
         pass
 
 
+def client_json(raw: bytes):
+    """What the client sent, as JSON (ValueError when it is not). Half of an emoji — a text the client cut in the middle
+    of one — is a character no database, digest or answer can take: U+FFFD in its place, here, once for all."""
+    sent = json.loads(raw.decode("utf-8", errors="replace"))
+    whole = json.dumps(sent, ensure_ascii=False).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    return json.loads(whole)
+
+
 def answer(event: str, text: str) -> str:
     if not text:
         return ""
@@ -135,8 +143,8 @@ def main(event: str, client: str, stdin: bytes, *, plugin: bool = False) -> int:
         return 0
     _log_to_file(cfg)
     try:
-        payload = json.loads(stdin.decode("utf-8", errors="replace") or "{}")
-    except ValueError:
+        payload = client_json(stdin or b"{}")
+    except (ValueError, RecursionError):
         logger.warning("holomem: %s hook got stdin that is not JSON", event)
         return 0
     if not isinstance(payload, dict):
