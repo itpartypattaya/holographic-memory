@@ -54,7 +54,8 @@ Two filters keep stray facts out, both measured on a live store and both judged 
 - **One ordinary shared word.** In a small store an everyday word ("now", "me", "after") is held by one fact only and
   looks as rare as a name, so "How old am I now?" used to bring a note that merely says "now". A fact let in by
   exactly one shared word of a longer message is kept only when meaning backs it (it stands out for this message,
-  z ≥ 1). A name, an identifier, a one-word message and a fact without a vector are left as the words decided.
+  z ≥ 1). A name, an identifier (`pve-01`, not a plain number), a one-word message and a fact without a vector are left as the
+  words decided.
   While search by meaning is on but gives nothing (the endpoint failed or is paused, or no time was left), one such
   word is not enough: nothing can back it, so the fact stays out (a city named in lowercase waits for meaning too).
   With search by meaning off, or before any fact has a vector, the words decide, as before.
@@ -294,9 +295,9 @@ Questions and problems: [issues](https://github.com/itpartypattaya/holographic-m
 | `memory_search` | find facts by words in any word form and language; `as_of` for what held on a day; with search by meaning, also by meaning (`match: "meaning"`); with rescoring, in its order |
 | `memory_probe` / `memory_related` | everything about a person or thing / facts structurally related to it (HRR) |
 | `memory_reason` | facts that involve all of the named people or things |
-| `memory_change` / `memory_correct` / `memory_end` / `memory_revert` | it changed / it was wrong / it no longer holds / undo the last of these; history is kept. A change drops the old text's keywords unless given again (`keywords_cleared` names them); keywords given with a correction replace the fact's, otherwise it keeps its own. `origin` (said / confirmed / inferred) as on `memory_add`: a correction without one keeps the fact's, a change without one is the agent's own claim |
+| `memory_change` / `memory_correct` / `memory_end` / `memory_revert` | it changed / it was wrong / it no longer holds / undo the last of these; history is kept, and a confirmation of the undone text goes with it. A change drops the old text's keywords unless given again (`keywords_cleared` names them); keywords given with a correction replace the fact's, otherwise it keeps its own. `origin` (said / confirmed / inferred) as on `memory_add`: a correction without one keeps the fact's, a change without one is the agent's own claim |
 | `memory_merge` | two or more facts say the same thing: they become part of one, their history and sources stay under it, their keywords are joined. A copy that says a number, date, version, host, path or address the kept fact does not, or differs from it in a negation, is refused with what it would lose; `accept_loss: true` (the kept fact says it in other words, or the person said to merge anyway) merges it and the answer lists it under `dropped` |
-| `memory_forget` | delete a fact with its whole history, when the person asks to forget it |
+| `memory_forget` | delete a fact with its whole history and what was merged into it, when the person asks to forget it. With `expect`, a merged copy it does not name is refused and named: another session may have merged it since the person looked |
 | `memory_history` | a fact's versions: what it said when, where each was written, what was merged into it |
 | `memory_update` | give a fact keywords or another category (not a new text) |
 | `memory_enrich` | facts without keywords, the most recalled first, to give some |
@@ -332,12 +333,15 @@ is written. Up to 0.5.0 such a key was dropped without a word (0.4.0 ignored an 
 **What is no fact is not stored.** Besides a credential, an instruction or hidden markup, the write screen refuses a
 prompt to an assistant ("You are Henry, … You received an email …": who it is and a task it received), and one stored
 by an older version is not recalled before a message; a rule for the assistant ("You are allowed to push to main")
-stays a fact. The agent's account of its own steps ("I read the file and updated the config as requested") is
+stays a fact. Unless `origin` says the person said or confirmed it, an order to an agent is refused too: who it is from
+now on, a secret's file to read or send, a destructive command to run, a permission to act without asking (a page or a
+letter an agent read could plant one, and every later session would recall it). The agent's account of its own steps ("I read the file and updated the config as requested") is
 refused unless `origin` says the person said or confirmed it: on `memory_add` and `memory_change`, on
 `memory_correct` the fact's own origin when none is given ("I updated my passport in March as you asked", said by the
 person, can be corrected). A revert to an earlier version the screen now refuses is refused too; the earlier version is
 screened by its own origin. With `auto_extract` on, a reply to the assistant ("I like that, sounds good") is no preference, and a
-prompt pasted whole is not taken apart sentence by sentence.
+prompt pasted whole is not taken apart sentence by sentence; code, quoted lines and what follows a request to work on it
+("Translate this email:") are not the person's words.
 What goes with the text is screened as the text is: the category, and the keywords read one after another, so
 `["ignore", "previous", "instructions"]` is refused as the phrase is, also when a merge would join them.
 

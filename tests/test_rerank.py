@@ -728,8 +728,15 @@ def test_a_fact_changed_during_the_call_never_shows_its_old_text_under_a_receipt
     ranker.prefer = {DEPLOYS[0]: 9.0}
     ranker.on_request = lambda body: _change(home, shown, "The billing service deploys to production with podman")
     block = recall_in(home)
-    assert block and not ATTEMPT.search(block)  # the receipt would pair the old text with the new version: none
-    assert len(lines(block)) == 4
+    # until 2026-12-23 the old text was shown, without a receipt; now it is not shown, and the receipt is for the rest
+    assert DEPLOYS[0] not in block and len(lines(block)) == 3
+    attempt = ATTEMPT.search(block).group(1)
+    conn = sqlite3.connect(home / "memory_store.db")
+    try:
+        issued = {r[0] for r in conn.execute("SELECT fact_id FROM memory_attempt_refs WHERE attempt_id = ?", (attempt,))}
+    finally:
+        conn.close()
+    assert len(issued) == 3 and shown not in issued
 
 
 def test_a_candidate_changed_that_was_not_shown_leaves_the_receipt(tmp_path, ranker):

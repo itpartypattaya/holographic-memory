@@ -27,6 +27,7 @@ import pytest
 from test_after_compaction import start
 from test_hooks import ROOT, context, hook, prompt, seed
 from test_mcp_server import Client
+from test_rerank import Reranker
 
 OLD = "The billing service deploys to the staging server with systemd"
 NEW = "The billing service runs in the cloud cluster since Monday"
@@ -253,3 +254,21 @@ def test_a_text_that_was_taken_back_is_not_told_as_the_last_one(home, last):
     assert NEW not in text
     assert (f"- #1 no longer holds (ended since it was shown here): {OLD}" if last == "end"
             else f"- #1 was merged into #2 since it was shown here: {into}") in text.splitlines()
+
+
+def test_a_shown_fact_changed_while_the_endpoint_ranks_is_told_in_that_very_block(tmp_path):
+    """Another session changes the fact during this message's rescoring call: its old text does not go in, and the
+    session that was shown it hears of the change at once."""
+    home, ranker = tmp_path / "holo", Reranker()
+    try:
+        others = [f"The billing service deploy step number {n} calls host{n}" for n in range(3)]
+        seed(home, [(t, []) for t in [OLD, *others]],
+             f'prefetch_repeat_turns = 0\nrerank = true\nrerank_url = "{ranker.url}"\nrerank_timeout = 6.0\n'
+             "rerank_window = 0.0\n")
+        assert OLD in say(home, ASK)
+        ranker.on_request = lambda body: write(home, ["change_fact", [1, NEW], {}])
+        text = say(home, ASK)
+    finally:
+        ranker.close()
+    assert OLD not in text
+    assert f"- #1 has changed since it was shown here; now: {NEW}" in text.splitlines()

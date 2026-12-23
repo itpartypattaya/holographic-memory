@@ -64,6 +64,27 @@ def _reaction(sentence: str, categories) -> bool:
     return not any(p.search(rest) for patterns, _ in categories for p in patterns)
 
 
+# Text handed over to work on — a customer's letter to translate, a sample, a quote — is somebody else's: "I prefer green
+# tea" in it is not the person's preference (review of 2026-12-23). Left out before the text is split into sentences:
+# code, quoted lines, and all that follows a line that asks to do something with it and ends with a colon.
+_RE_FENCE = re.compile(r"^[ \t]*(```|~~~).*?(?:^[ \t]*\1[^\n]*$|\Z)", re.S | re.M)
+_RE_QUOTED = re.compile(r"^[ \t]*>.*$", re.M)
+_RE_INLINE_CODE = re.compile(r"`[^`\n]+`")
+_RE_HANDED_OVER = re.compile(
+    r"^[^\n]*\b(?:translat\w*|rewrit\w*|rephras\w*|summari[sz]\w*|proofread\w*|edit|fix|improve|repl(?:y|ies)|respond|"
+    r"answer|review|check|shorten|classify|analy[sz]e|this (?:is|was) (?:written|sent)|(?:wrote|writes|says|said)|email|"
+    r"letter|example|sample|перевед\w*|перепиш\w*|перефразир\w*|сократи\w*|исправ\w*|отредактир\w*|улучши\w*|ответь\w*|"
+    r"проверь\w*|вычита\w*|разбер\w*|проанализир\w*|письм\w*|сообщени\w*|отзыв\w*|пример\w*|пишет|написал\w*|"
+    r"прислал\w*)\b[^\n]*[:：][ \t]*(?:\n|$)", re.I | re.M)
+
+
+def _persons_own(text: str) -> str:
+    """*text* without what the person handed over or quoted."""
+    text = _RE_INLINE_CODE.sub(" ", _RE_QUOTED.sub("", _RE_FENCE.sub("", text)))
+    found = _RE_HANDED_OVER.search(text)
+    return text[:found.start()] if found else text
+
+
 def extract(memory: Memory, ctx: Context, text: str) -> list[int]:
     """Store the sentences of *text* that state a preference or decision; returns the new fact ids."""
     from .engine.extract_patterns import _EXTRACT_CATEGORIES
@@ -75,6 +96,7 @@ def extract(memory: Memory, ctx: Context, text: str) -> list[int]:
     stored: list[int] = []
     if not isinstance(text, str) or len(text) < _extract_floor(text) or _role_prompt(text):
         return stored  # a prompt pasted whole: its sentences pass one by one, and none is the person's
+    text = _persons_own(text)
     for sentence in (m.group(0).strip() for m in _RE_SENTENCE.finditer(text)):
         if len(sentence) < _extract_floor(sentence) or len(sentence) > _EXTRACT_MAX_CHARS \
                 or _fact_problem(sentence) or _not_a_fact(sentence, person=True) or _RE_QUESTION.search(sentence) \
@@ -83,13 +105,14 @@ def extract(memory: Memory, ctx: Context, text: str) -> list[int]:
         for patterns, category in _EXTRACT_CATEGORIES:
             if any(p.search(sentence) for p in patterns):
                 try:
-                    if store.forgotten_match(sentence) or store.merged_match(sentence) or store.past_version(
-                            sentence, statuses=("changed", "ended", "corrected")):
-                        break
                     if retriever.near_duplicate(sentence) is not None:
                         break
-                    fact_id, created = store.add_fact_status(sentence, category=category, trust=trust,
-                                                             source=ctx.source("auto_extract", origin="said"))
+                    with store.expecting(None):  # the look at the past and the insert are one write (see memory_add)
+                        if store.forgotten_match(sentence) or store.merged_match(sentence) or store.past_version(
+                                sentence, statuses=("changed", "ended", "corrected")):
+                            break
+                        fact_id, created = store.add_fact_status(sentence, category=category, trust=trust,
+                                                                 source=ctx.source("auto_extract", origin="said"))
                     if created:
                         stored.append(fact_id)
                 except Exception as exc:  # noqa: BLE001 - the next sentence may still go in

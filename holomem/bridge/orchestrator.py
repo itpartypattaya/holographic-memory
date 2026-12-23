@@ -253,6 +253,7 @@ class Op:
     target: int | None = None
     expect: dict | None = None
     revision: dict | None = field(default=None, repr=False)
+    instead: dict | None = field(default=None, repr=False)  # a revert's revision, not sent with it (_Run.send)
     fields: dict = field(default_factory=dict)
     link: int | None = None
     detail: dict = field(default_factory=dict)   # text-free: what its answer is settled with
@@ -280,6 +281,14 @@ class Plan:
             return found
         self.questions.append((key, kind, lid, a, b, code))
         return None
+
+
+class Unanswered(Exception):
+    """A store did not answer while a rebind checked a link: that says nothing about the link."""
+
+    def __init__(self, store: str, code: str):
+        super().__init__(f"{store}: {code}")
+        self.store, self.code = store, code
 
 
 class Orchestrator:
@@ -503,7 +512,7 @@ class Orchestrator:
             return
         if b_moved:  # rows 9, 10
             found = seen.compares.get(b_label, {}).get(ln["b_fact"])
-            if found in ("same", "same_core"):
+            if found in ("same", "same_core") and entry["status"] == recv["status"]:
                 plan.links.append((lid, {"adopt": (_a_state(entry, ln["agreed_a_group"]), recv)}))
                 return
             choice = plan.answer(journal, f"two_edits|{lid}|{entry['fingerprint']}|{recv.get('fingerprint')}",
@@ -511,10 +520,12 @@ class Orchestrator:
             if choice == "keep-mine":  # the receiver's edit stays; the source's revision counts as agreed
                 plan.links.append((lid, {"adopt": (_a_state(entry, ln["agreed_a_group"]), recv)}))
             elif choice == "take-source":  # written over the receiver's edit, expecting it as it is now
-                op = self._change(ln, entry, a_side, b_label)
+                now = {**ln, "agreed_b_version": recv.get("version_id"), "agreed_b_fp": recv.get("fingerprint"),
+                       "agreed_b_status": recv.get("status")}
+                if found == "same_core":  # the same text there already: only whether it still holds differs
+                    now["agreed_a_core"] = entry["core_fingerprint"]
+                op = self._change(now, entry, a_side, b_label)
                 if op is not None:
-                    op.expect = {"fact_id": ln["b_fact"], **{k: recv.get(k) for k in ("version_id", "fingerprint",
-                                                                                        "status")}}
                     plan.ops.append(op)
             return
         if journal.asked(f"refused|{lid}|{entry['fingerprint']}"):
@@ -566,7 +577,8 @@ class Orchestrator:
         match = next((h for h in reversed(earlier) if (h[0], h[1]) == (entry["version_id"], entry["fingerprint"])),
                      None)
         if match is not None and entry["status"] == "current" and rev is not None:  # row 7: back to one agreed earlier
-            return Op(1, "revert", **base, fields={"restore_of": match[2]})
+            # instead: for a copy whose own revert goes to another version (send)
+            return Op(1, "revert", **base, instead=rev, fields={"restore_of": match[2]})
         agreed_now = entry.get("agreed_now")
         if entry["status"] == "ended" and ln["agreed_b_status"] == "current" and \
                 entry["core_fingerprint"] == ln["agreed_a_core"]:  # row 5: only the status and dates changed
@@ -727,6 +739,9 @@ class Orchestrator:
                 self._rebind(journal, report)
         except Busy:
             report.code = "busy"
+        except Unanswered as exc:  # the journal is as before: rebind is made again
+            report.code = exc.code
+            report.lines.append(f"store {exc.store}: {exc.code}; nothing was re-bound, run it again")
         return report
 
     def _rebind(self, journal: Journal, report: Report) -> None:
@@ -799,10 +814,14 @@ class Orchestrator:
             for ln in journal.links():
                 if ln["state"] not in LIVE:
                     continue
-                if self._verified(ln, stores, bases, generation):
+                forgot = self._verified(ln, stores, bases, generation)
+                if forgot is not None:
                     kept += 1
                     journal.set_link(ln["link_id"], a=f"{bases[ln['a_store']]}:{ln['a_fact']}",
-                                     b=f"{bases[ln['b_store']]}:{ln['b_fact']}")
+                                     b=f"{bases[ln['b_store']]}:{ln['b_fact']}",
+                                     # forgotten there meanwhile: without the digests it carried, the next run asks the
+                                     # owner (12.1) instead of forgetting the other copy by itself
+                                     **{f"{side}_digests": [] for side in forgot})
                 else:
                     dropped += 1
                     journal.set_link(ln["link_id"], state="unlinked", reason="rebind")
@@ -810,37 +829,45 @@ class Orchestrator:
         report.code = "ok"
         report.lines.append(f"generation {generation}: links kept {kept}, unlinked {dropped}")
 
-    def _verified(self, ln: dict, stores: dict, bases: dict, generation: int) -> bool:
-        """10.4: in each store the version the link agreed is still the fact's, with the digest the link holds."""
+    def _verified(self, ln: dict, stores: dict, bases: dict, generation: int) -> set[str] | None:
+        """10.4: a set when in each store the version the link agreed is still the fact's, with the digest the link
+        holds: the sides ("a", "b") that have forgotten that fact since (their tombstone names the agreed text), empty
+        as a rule. None when it is another fact now. Unanswered when a store did not say."""
+        gone: set[str] = set()
         a_store, b_store = stores[ln["a_store"]], stores[ln["b_store"]]
         got = self._read(a_store, bases[ln["a_store"]], "export", generation=generation, linked=[
             {"fact_id": ln["a_fact"], "agreed_version": ln["agreed_a_version"], "agreed_fingerprint": ln["agreed_a_fp"],
              "agreed_core_fingerprint": ln["agreed_a_core"]}])
         if isinstance(got, str):
-            return False
+            raise Unanswered(ln["a_store"], got)
         entry = got["facts"][0]
         if entry["status"] in ("current", "ended") and entry["version_id"] == ln["agreed_a_version"]:
             a_ok = entry["digest"] == ln["agreed_a_digest"]
+        elif entry["status"] == "forgotten":
+            a_ok, gone = ln["agreed_a_digest"] in entry.get("digests", []), {"a"}
         else:  # moved on: the agreed version must still be in its history (its digest is not on a read path)
             a_ok = entry.get("agreed_now") not in (None, "gone")
         if not a_ok:
-            return False
+            return None
         items = [{"target": ln["b_fact"]}] + ([{"op_id": ln["last_op_b"]}] if ln["last_op_b"] else [])
         got = self._read(b_store, bases[ln["b_store"]], "lookup", generation=generation, items=items)
         if isinstance(got, str):
-            return False
+            raise Unanswered(ln["b_store"], got)
         now, *receipt = got["items"]
         agreed = (ln["agreed_b_version"], ln["agreed_b_digest"])
         state = now["state"]
         if (state.get("version_id"), state.get("digest")) == agreed:  # still at the agreed version
-            return True
+            return gone
         if state["status"] == "forgotten":  # gone since: the same fact when its tombstone names the agreed text
-            return ln["agreed_b_digest"] in state.get("digests", [])
+            if ln["agreed_b_digest"] not in state.get("digests", []):
+                return None
+            return gone if state.get("moved") else gone | {"b"}  # moved: a promote's cleanup, not a forget (13)
         if state["status"] not in ("current", "ended"):  # merged, unknown, unsettled: not this fact any more
-            return False
+            return None
         # moved on locally: the agreed version is in its history when this store holds the receipt that made it
-        return bool(receipt and receipt[0]["receipt"] and "target" in receipt[0]["receipt"] and (
-            receipt[0]["receipt"]["target"].get("version_id"), receipt[0]["receipt"]["target"].get("digest")) == agreed)
+        made = receipt and receipt[0]["receipt"] and "target" in receipt[0]["receipt"] and (
+            receipt[0]["receipt"]["target"].get("version_id"), receipt[0]["receipt"]["target"].get("digest")) == agreed
+        return gone if made else None
 
 
 def copies_of(ln: dict, stores: dict) -> dict:
@@ -1155,6 +1182,19 @@ class _Run:
             self.settle({**intent, "detail": detail}, result, target, answer, live=True)
         if op.kind.startswith("promote_") or (op.kind == "forget" and "all" in op.detail):
             return self.after_promote(op, result)
+        if op.instead is not None and result == "changed_since" and target is not None and all(
+                target.get(k) == op.expect[k] for k in ("version_id", "fingerprint", "status")):
+            # The copy is as agreed, but its last version replaced another one: the source went back more than one
+            # version between two runs, and a store undoes one at a time. The agreed text is written as a correction.
+            how = "resume" if target["status"] == "ended" else "correct"
+            return self.send(Op(1, how, op.dst, op.src_side, op.src, op.src_fp, target=op.target, expect=op.expect,
+                                revision=op.instead, link=op.link, detail=op.detail))
+        if op.instead is not None and result == "reverted" and target["status"] == "ended":
+            # The version that is back had ended there, and the source went back past its end too: it holds again.
+            return self.send(Op(1, "resume", op.dst, op.src_side, op.src, op.src_fp, target=op.target,
+                                expect={"fact_id": op.target, **{k: target[k] for k in ("version_id", "fingerprint",
+                                                                                         "status")}},
+                                revision=op.instead, link=op.link, detail=op.detail))
         if op.kind == "add" and result == "exists" and target is not None:  # row 1: name it as the copy
             follow = Op(2, "link", op.dst, op.src_side, op.src, op.src_fp, target=target["fact_id"],
                         expect={k: target[k] for k in ("fact_id", "version_id", "fingerprint", "status")},
@@ -1215,6 +1255,13 @@ class _Run:
                 if self.journal.ask(f"forget|{ln['link_id']}|{result}", "forget_refused", link_id=ln["link_id"],
                                     a=ln["a"], b=ln["b"], code=result, run=self.run):
                     self.report.questions.append(f"forget_refused {ln['a']} {ln['b']} {result}")
+            return
+        if result == "reverted" and target["status"] == "ended" and detail["a"]["status"] == "current":
+            # Half of the way (send): the copy is where it is, the source's state is not agreed yet. When the answer is
+            # lost here, the next run goes on from this.
+            self.journal.set_link(ln["link_id"], agreed_b_version=target["version_id"], agreed_b_fp=target["fingerprint"],
+                                  agreed_b_status="ended", agreed_b_digest=target["digest"], last_op_b=oid,
+                                  updated_run=self.run)
             return
         if result in DONE:
             self.adopt(ln, detail["a"], target, oid)
