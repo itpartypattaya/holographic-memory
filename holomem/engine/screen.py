@@ -908,16 +908,27 @@ _RE_NOW = re.compile(r"был|теперь|это|was|is|now", re.IGNORECASE)
 _RE_DONE_TO = re.compile(r"(?:сброс|смен|поменя|забыл|восстанов|reset|change|forgot|update|rotate)\w*[ \t]{1,3}(?:the[ \t]{1,3})?\Z",
                          re.IGNORECASE)
 
+# What a sentence goes on to after an account's or a project's name: what became of its password, who has it, where it is. Any other
+# word may follow the password itself, «Пароль сервера Summer2024 работает» (2026-12-23)
+_RE_GOES_ON = re.compile(
+    r"[\"'`»”]?[ \t]{1,3}(?:[—–-][ \t]{1,3})?(?:(?:уже|ещ[её]|снова|опять|давно|недавно|вчера|сегодня|завтра|скоро|не|был[аои]?|будет"
+    r"|будут|(?:нужно|надо|пора)(?:[ \t]{1,3}[^\W\d_]{1,24})?"
+    r"|нельзя|можно|следует|is|was|were|has|have|had|been|be|not|never|must|needs?|should|will|got|to|just|already|only|now|still)[ \t]{1,3}){0,4}"
+    r"(?:(?:сбро|сбра|смен|помен|меня[лтюй]|измен|обнов|перевыпу|отозва|отзыва|истек|ист[её]к|просроч|забы|утер|потер|восстан|украл|украд|удал|хран|леж|запис"
+    r"|зна[ею]|извест|выда|получ|передал)\w*|у|есть|(?:reset|chang|updat|rotat|renew|reissu|revok|expir|forgot|lost|leak|stolen|remov|delet|stor|kept"
+    r"|keep|known|knows|written|recover|issued)\w*)(?!\w)", re.IGNORECASE)
+
 
 def _names_something_else(m: re.Match) -> bool:
     """A value shaped like a name (_RE_A_NAME) where the sentence names a thing: the place a password is kept in, the device
-    it is for, the account it is of. The account when the sentence goes on after it or began with what is done to the
-    password: «Пароль сервера Prod2026 нужно сменить» names a server, «Пароль сервера Summer2024» is a password."""
+    it is for, the account it is of. The account when the sentence goes on to what became of its password (_RE_GOES_ON) or
+    began with what is done to it: «Пароль сервера Prod2026 нужно сменить» names a server, «Пароль сервера Summer2024» and
+    «Пароль сервера Summer2024 работает» hold a password."""
     words = m.group("whose").split()
     if not _RE_A_NAME.fullmatch(m.group("value")) or _RE_NOW.fullmatch(words[-1]):
         return False
     if _RE_HAS_A_NAME.fullmatch(words[-1]) and (
-            m.group("ends") is None or _RE_DONE_TO.search(m.string, max(0, m.start() - 24), m.start())):
+            _RE_GOES_ON.match(m.string, m.end("value")) or _RE_DONE_TO.search(m.string, max(0, m.start() - 24), m.start())):
         return True
     kept = next((i for i, w in enumerate(words) if _RE_KEPT.fullmatch(w)), len(words))
     return bool(_RE_BEFORE_A_NAME.fullmatch(words[-1])) \
@@ -962,7 +973,9 @@ _RE_TELLS_APART = re.compile(r"(?<![^\W\d_])(?:идемпотентност|кэ
 _RE_OF_A_DOCUMENT = re.compile(
     r"(?=[^A-Za-z]*[A-Za-z]{3})(?:[ \t]{1,3}[A-Za-z]{2,24}(?<!api)){0,2}[ \t]{1,3}(?:[A-Za-z]{2,24}-)?(?:таблиц|файл|документ)[а-я]{0,2}"
     r"(?:[ \t]{1,3}(?!(?:от|к|для|с|api|доступ\w*|шифр\w*|подпис\w*|парол\w*)[ \t]|(?:api|доступ\w*)\Z)[\w-]{1,49}){0,3}", re.IGNORECASE)
-_RE_OF_A_PROJECT = re.compile(r"(?<![^\W\d_])(?:codename|project|проект|кодов)", re.IGNORECASE)
+_RE_A_PROJECT = re.compile(r"[ \t]{1,3}(?:project|codename|code[ \t]name)(?:" + _WHOSE + r"{0,3}[ \t]{1,3}(?:codename|name|called|named))?",
+                           re.IGNORECASE)
+_RE_OF_A_PROJECT = re.compile(r"[ \t]проект(?:а|у)?\Z", re.IGNORECASE)
 
 
 def _a_key_to_nothing(m: re.Match) -> bool:
@@ -973,7 +986,11 @@ def _a_key_to_nothing(m: re.Match) -> bool:
     if word.startswith("ключ") and (_RE_PUBLIC.search(m.string, max(0, m.start() - 16), m.start())
                                     or _RE_TELLS_APART.search(whose) or _RE_OF_A_DOCUMENT.fullmatch(whose)):
         return True
-    return word in ("secret", "ключ") and bool(_RE_OF_A_PROJECT.search(whose) and _RE_A_NAME.fullmatch(value))
+    if not _RE_A_NAME.fullmatch(value):
+        return False
+    # "Secret project X" names it; «Ключ проекта X» may be the key itself, unless the sentence goes on to what became of it
+    return bool(_RE_A_PROJECT.fullmatch(whose) if word == "secret" else
+                word.startswith("ключ") and _RE_OF_A_PROJECT.search(whose) and _RE_GOES_ON.match(m.string, m.end("value")))
 
 
 def _is_a_card(m: re.Match) -> bool:
