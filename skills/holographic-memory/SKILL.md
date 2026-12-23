@@ -15,16 +15,17 @@ instead of guessing what was stored; the plugin needs `uv` on PATH.
 - **Find more:** `memory_search {query}` (any word form or language; `as_of: YYYY-MM-DD` for what held on a day),
   `memory_probe {entity}` for everything about a person or thing.
 - **Store** a fact when the person asks to remember it (or agrees when you offer): one short standalone sentence,
-  `memory_add {content, entities: ["Masha"] for one-word names, keywords: [synonyms]}`. Read the answer: `similar` or
-  `possible_conflicts` mean an older fact may say the same or the opposite.
+  `memory_add {content, entities: ["Masha"] for one-word names, keywords: [synonyms, 2-3 short
+  phrases for the tasks it is needed in]}`. Say what is true now, not how it changed: history is kept. Read the
+  answer: `similar` or `possible_conflicts` mean an older fact may say the same or the opposite.
 - **A fact stopped being true:** `memory_change` (it changed), `memory_end` (no longer holds), `memory_correct` (it was
   wrong). History is kept; `memory_history {fact_id}` shows it.
 - **Two facts say the same thing:** `memory_merge {fact_id: <keep>, from: [ids]}`; `memory_review` lists
   near-duplicates and other clean-up candidates. A copy with a number, date, version, host or address the keep does
   not say, or a "not" on one side only, is refused: correct the keep first, or `accept_loss: true` only when the
   keep already says it in other words ("seven" / "7") or the person said to merge anyway (tell them what was dropped).
-- **Help a fact be found:** `memory_update {fact_id, keywords}` (synonyms, translations); `memory_enrich` lists facts
-  without keywords.
+- **Help a fact be found:** `memory_update {fact_id, keywords}` (synonyms, translations, the tasks it is needed in);
+  `memory_enrich` lists facts without keywords.
 - **Names:** `memory_entity {action: alias, name, other}` when one person has two names (Robert / Bob);
   `memory_reason {entities}` for facts that involve all of them.
 - **"Forget it":** `memory_forget {fact_id}`; it deletes the fact with its history.
