@@ -129,17 +129,18 @@ def test_a_tool_call_uses_the_shared_connection_only_under_the_lock(server):
 
 
 def test_two_threads_asking_the_same_question_both_get_the_answer(tmp_path):
-    """The race itself, with nothing watched."""
-    store, seen, before = MemoryStore(tmp_path / "memory_store.db", hrr_dim=64), collections.Counter(), sys.getswitchinterval()
+    """The race itself, with nothing watched: two stores of one file, as two parts of a program open them."""
+    stores = [MemoryStore(tmp_path / "memory_store.db", hrr_dim=64) for _ in range(2)]
+    seen, before = [collections.Counter() for _ in stores], sys.getswitchinterval()
 
-    def ask():
+    def ask(store, answers):
         for _ in range(5000):
             try:
-                seen[store.history_ready()] += 1
+                answers[store.history_ready()] += 1
             except sqlite3.Error as exc:
-                seen[type(exc).__name__] += 1
+                answers[type(exc).__name__] += 1
 
-    threads = [threading.Thread(target=ask, daemon=True) for _ in range(2)]
+    threads = [threading.Thread(target=ask, args=job, daemon=True) for job in zip(stores, seen)]
     sys.setswitchinterval(1e-6)
     try:
         for t in threads:
@@ -149,5 +150,30 @@ def test_two_threads_asking_the_same_question_both_get_the_answer(tmp_path):
     finally:
         sys.setswitchinterval(before)
     assert not any(t.is_alive() for t in threads), "a thread never came back"
-    store.close()
-    assert seen == {True: 10000}
+    for store in stores:
+        store.close()
+    assert seen == [{True: 5000}, {True: 5000}]
+
+
+def test_a_write_is_not_undone_with_another_threads_failed_change(tmp_path):
+    """What one thread wrote stays when the change another thread had open at that moment fails and is rolled back."""
+    stores = [MemoryStore(tmp_path / "memory_store.db", hrr_dim=64) for _ in range(2)]
+    opened, written = threading.Event(), threading.Event()
+
+    def write():
+        opened.wait(10)
+        stores[1]._write("INSERT INTO meta (key, value) VALUES ('mine', 'kept')")
+        written.set()
+
+    thread = threading.Thread(target=write, daemon=True)
+    thread.start()
+    with pytest.raises(RuntimeError, match="the other change failed"), stores[0]._tx():
+        stores[0]._write("INSERT INTO meta (key, value) VALUES ('theirs', 'half')")
+        opened.set()
+        written.wait(1)  # time enough to write into this transaction; under the lock it waits for the end of it
+        raise RuntimeError("the other change failed")
+    thread.join(timeout=60)
+    assert written.is_set(), "the write never came back"
+    assert [stores[0]._meta(key) for key in ("theirs", "mine")] == [None, "kept"]
+    for store in stores:
+        store.close()
