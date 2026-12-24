@@ -130,15 +130,16 @@ def test_two_stores_filled_at_once_keep_on_disk_what_one_thread_would(often, tmp
                 conn.execute("DELETE FROM fact_analyses")
 
     try:
-        for store in stores:
-            for said in (*TEXTS.values(), *FACTS):
-                store.add_fact(said)
+        said = [*TEXTS.values(), *FACTS]
+        for store, order in zip(stores, (said, said[::-1])):  # not the same words first: one would find them cached
+            for content in order:
+                store.add_fact(content)
         alone = []
         for store, path in zip(stores, paths):
             forget()
             fill(store)()
             alone.append(kept(path))
-        assert [len(rows) for rows in alone] == [len(TEXTS) + len(FACTS)] * 2, "the fixture: not every fact was kept"
+        assert [len(rows) for rows in alone] == [len(said)] * 2, "the fixture: not every fact was kept"
         for _ in range(15):
             forget()
             assert _at_once(*map(fill, stores)) == [None, None]
