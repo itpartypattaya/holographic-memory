@@ -726,7 +726,12 @@ class EntityMixin:
             return self._entry["entities"][2]
 
     def mentioned_entity_ids(self, text: str) -> set[int]:
-        """Known entities whose name (or alias) occurs in *text* as a run of words: a Latin-script name as written
+        """Known entities mentioned in *text* (entity_mentions, without the places)."""
+        return set(self.entity_mentions(text))
+
+    def entity_mentions(self, text: str) -> dict[int, int]:
+        """{entity_id: about where *text* first mentions it, to tell which of two comes first}.
+        Known entities whose name (or alias) occurs in *text* as a run of words: a Latin-script name as written
         (or with 's), a name in another script by its keys, so "Маши" and "Машу" mention "Маша" and "لإيرما" mentions
         "إيرما", while "jeans" does not mention "Jean" and "машина" not "Маша". Looked up by each word's keys, not by
         scanning names. The text is read in NFKC, as names are indexed, and stretch by stretch between separators
@@ -740,25 +745,27 @@ class EntityMixin:
         form of one that is an ordinary word too only with a capital (_ORDINARY_FORMS: «к элю» is ale)."""
         text = unicodedata.normalize("NFKC", text or "")
         index = self._known_entities()
-        found = set()
+        found: dict[int, int] = {}
+        lowered_text, end = text.lower(), 0
         capitals = _capitals_inside(text)
         written_capital = {m.group().lower() for m in re.finditer(r"[^\W\d_]+", text) if m.group()[:1].isupper()}
         for stretch in _mention_stretches(text):
             sequence = analyze(stretch).words
             lemmas = [_name_reading(w, capitals, written_capital) for w in sequence]
             keys = [w.keys | lemmas[i] for i, w in enumerate(sequence)]
-            for i in range(len(sequence)):
+            for i, word in enumerate(sequence):
+                at = max(lowered_text.find(word.text, end), end)  # a folded word is not found: right after the last one
+                end = at + 1
                 for first in keys[i]:
                     for entity_id, key in index.get(first, ()):
                         if entity_id not in found and len(sequence) - i >= len(key) and all(
                                 sequence[i + j].text in forms if exact else
                                 not (_written(forms) if lemmas[i + j] else forms).isdisjoint(keys[i + j])
                                 for j, (forms, exact) in enumerate(key)):
-                            found.add(entity_id)
-        lowered_text = text.lower()
+                            found[entity_id] = at
         for entity_id, name in index.get(".", ()):  # ".NET" with its dot, not the word "net" (0.16.1)
-            if entity_id not in found and re.search(r"(?<![\w.])" + re.escape(name) + r"(?!\w)", lowered_text):
-                found.add(entity_id)
+            if entity_id not in found and (dotted := re.search(r"(?<![\w.])" + re.escape(name) + r"(?!\w)", lowered_text)):
+                found[entity_id] = dotted.start()
         substring_names = index.get("", ())
         if substring_names and UNSEGMENTED.search(text):  # a name in Chinese/Thai text has no spaces around it
             if is_chinese(text):
@@ -768,12 +775,11 @@ class EntityMixin:
                 cuts = zh_word_cuts(folded)
                 for entity_id, name in substring_names:
                     if entity_id not in found and _found_between_cuts(folded, text_fold(name), cuts):
-                        found.add(entity_id)
+                        found[entity_id] = folded.find(text_fold(name))
             else:
-                lowered = text.lower()
                 for entity_id, name in substring_names:
-                    if name in lowered:
-                        found.add(entity_id)
+                    if name in lowered_text:
+                        found[entity_id] = lowered_text.find(name)
         return found
 
     def _resolve_entity(self, name: str) -> int:
