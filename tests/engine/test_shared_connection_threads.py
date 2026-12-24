@@ -177,3 +177,80 @@ def test_a_write_is_not_undone_with_another_threads_failed_change(tmp_path):
     assert [stores[0]._meta(key) for key in ("theirs", "mine")] == [None, "kept"]
     for store in stores:
         store.close()
+
+
+class _Notes(dict):
+    """What the stores of one file note about it, with a stop: once *flag* reads "yes", the reader is let go on, and
+    the thread that read it waits until the reader has written its own answer."""
+    flag, go, noted = None, None, None
+
+    def get(self, key, default=None):
+        value = super().get(key, default)
+        if key == self.flag and value:
+            self.go.set()
+            self.noted.wait(10)
+        return value
+
+
+def _reader_with_an_old_answer(path, flag: str | None, ready: str, wait: float = 1):
+    """A thread that opened the file to read, asked whether a table is there before any writer made it, and was stopped
+    before it could note the "no". Under the store's lock it holds everyone else up instead, until it gives up waiting."""
+    reader = MemoryStore(path, hrr_dim=64, migrate=False)
+    notes = _Notes(reader._entry)
+    notes.flag, notes.go, notes.noted = flag, threading.Event(), threading.Event()
+    reader._entry = MemoryStore._shared[reader._key] = notes
+    asked, read = threading.Event(), reader.read
+
+    def stopped(*args):
+        rows = read(*args)
+        asked.set()
+        notes.go.wait(wait)
+        return rows
+
+    def ask():
+        reader.read = stopped
+        reader._one = lambda *args: next(iter(stopped(*args)), None)
+        getattr(reader, ready)()
+        notes.noted.set()
+
+    thread = threading.Thread(target=ask, daemon=True)
+    thread.start()
+    assert asked.wait(10), "the reader never asked"
+    return reader, thread
+
+
+@pytest.mark.parametrize("flag, ready", [("merges", "_merges_ready"), ("version_names", "_version_names_ready"),
+                                         ("confirmations", "_confirmations_ready")])
+def test_a_readers_old_no_does_not_replace_the_writers_yes(tmp_path, flag, ready):
+    path = tmp_path / "memory_store.db"
+    reader, thread = _reader_with_an_old_answer(path, flag, ready)
+    writer = MemoryStore(path, hrr_dim=64)
+    assert getattr(writer, ready)() is True  # asks the file, or finds the note of its own migration
+    assert getattr(writer, ready)() is True  # finds the note: here the reader's "no" came in between
+    thread.join(timeout=60)
+    assert not thread.is_alive()
+    writer.close()
+    reader.close()
+
+
+def test_forget_erases_the_merged_copy_while_another_thread_reads(tmp_path):
+    """The person says "forget it": the copy merged into the fact goes too, whatever a reader of the file does then."""
+    path = tmp_path / "memory_store.db"
+    reader, thread = _reader_with_an_old_answer(path, None, "_merges_ready", wait=3)
+    writer = MemoryStore(path, hrr_dim=64)
+    kept, copy = writer.add_fact("Vera Lind likes plum juice best"), writer.add_fact("Vera Lind likes plum juice")
+    writer.merge_facts(kept, [copy])
+    group = writer._merge_group
+
+    def copies(keep):  # the reader's "no" comes in between when the forget asks which copies go with the fact
+        writer._entry.flag = "merges"
+        return group(keep)
+
+    writer._merge_group = copies
+    writer.forget_fact(kept)
+    thread.join(timeout=60)
+    assert not thread.is_alive()
+    left = [row[0] for row in writer.read("SELECT content FROM fact_versions WHERE content LIKE '%plum%'")]
+    writer.close()
+    reader.close()
+    assert left == []

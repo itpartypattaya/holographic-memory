@@ -401,10 +401,11 @@ class HistoryMixin:
 
     def _merges_ready(self) -> bool:
         """Has a writer of 0.19.0 created fact_merges? A reader may open a file no such writer has touched."""
-        if not self._entry.get("merges"):
-            self._entry["merges"] = bool(self._one(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fact_merges'"))
-        return self._entry["merges"]
+        with self._lock:  # asked and noted in one step: a reader's older "no" must not replace a writer's "yes"
+            if not self._entry.get("merges"):
+                self._entry["merges"] = bool(self._one(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fact_merges'"))
+            return self._entry["merges"]
 
     def _merge_group(self, keep: int) -> list[int]:
         """The ids merged into *keep* (chains are rebound to the root, so one level is the whole group)."""
@@ -1222,17 +1223,19 @@ class HistoryMixin:
 
     def _source_columns(self) -> tuple:
         """The source columns this file has: a reader may open a file an older writer created, without src_origin."""
-        cols = self._entry.get("source_columns")
-        if cols is None or len(cols) < len(_SOURCE_COLUMNS):  # a writer elsewhere may have added it since
-            have = {r[1] for r in self.read("PRAGMA table_info(fact_versions)")}
-            cols = self._entry["source_columns"] = tuple(c for c in _SOURCE_COLUMNS if c in have)
-        return cols
+        with self._lock:  # in one step, as _merges_ready
+            cols = self._entry.get("source_columns")
+            if cols is None or len(cols) < len(_SOURCE_COLUMNS):  # a writer elsewhere may have added it since
+                have = {r[1] for r in self.read("PRAGMA table_info(fact_versions)")}
+                cols = self._entry["source_columns"] = tuple(c for c in _SOURCE_COLUMNS if c in have)
+            return cols
 
     def _version_names_ready(self) -> bool:
-        if not self._entry.get("version_names"):  # with closed_by: a table without it is not one this code writes
-            self._entry["version_names"] = {"closed_by", "d_fold"} <= {
-                r[1] for r in self.read("PRAGMA table_info(version_names)")}
-        return self._entry["version_names"]
+        with self._lock:  # in one step, as _merges_ready
+            if not self._entry.get("version_names"):  # with closed_by: a table without it is not one this code writes
+                self._entry["version_names"] = {"closed_by", "d_fold"} <= {
+                    r[1] for r in self.read("PRAGMA table_info(version_names)")}
+            return self._entry["version_names"]
 
     def _record_version_names(self, version_id: int, fact_id: int, closed_by: int) -> None:
         """Keep the names declared on the fact now as those of *version_id*, which version *closed_by* just closed
@@ -1286,10 +1289,11 @@ class HistoryMixin:
         return max(self._write("DELETE FROM version_names WHERE " + self._COVERED.format(m=marks), digests * 3).rowcount, 0)
 
     def _confirmations_ready(self) -> bool:
-        if not self._entry.get("confirmations"):
-            self._entry["confirmations"] = bool(self._one(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fact_confirmations'"))
-        return self._entry["confirmations"]
+        with self._lock:  # in one step, as _merges_ready
+            if not self._entry.get("confirmations"):
+                self._entry["confirmations"] = bool(self._one(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fact_confirmations'"))
+            return self._entry["confirmations"]
 
     def origins(self, fact_ids) -> dict[int, dict]:
         """{fact_id: {"origin": said | confirmed | inferred | None, "confirmations": n}} of current facts. A conclusion

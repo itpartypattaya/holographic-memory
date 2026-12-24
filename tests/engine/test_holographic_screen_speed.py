@@ -286,6 +286,7 @@ def test_a_token_and_a_secrets_shape_begin_where_they_are_looked_for():
 
 # The patterns changed on purpose since 0.22.0, and why; every other one is 0.22.0's to the character.
 CHANGED_ON_PURPOSE = {
+    "_RE_ENV_NAME": "2026-12-25: ADMIN_PASSWORT and its like in German and Dutch, as ADMIN_PASSWORD",
     "_RE_CREDENTIALS": "review 2026-11-17, H6/H7: pass/pw before a separator, 2FA secrets, «у», a dash after whose",
     "_RE_EXFILTRATION": "review 2026-11-17, H7: keys to a flat, a bike or a door are things; 2026-12-18: whose, not where",
     "_RE_IMAGE_EXFIL": "review 2026-11-17, H10: linear time, the same matches (test_holographic_screen_linear.py)",
