@@ -598,11 +598,20 @@ def stem(word: str, lang: str | None = None) -> str:
     return fold(_snowball(stemmer, word, lang)) if stemmer else word
 
 
+# A Snowball stemmer keeps the word it works on, and its place in it, on itself, and _STEMMERS has one per language for
+# the whole process: two threads inside stemWord at once wrote over each other's word. One of them got an IndexError, or
+# a wrong stem, which stayed in the caches and in the store's kept analyses (hermes-plugin-holographic issue #274).
+# Only _snowball calls stemWord.
+_SNOWBALL_LOCK = threading.Lock()
+
+
 def _snowball(stemmer, word: str, lang: str) -> str:
-    """Snowball's stem. Dutch: a leading ge- that Snowball 3.x takes off is put back. It is taken off so that a past
-    participle meets its verb ("gemaakt" / "maak"), and that turns nouns into other words ("gezin", family, into "zin",
-    sense; "gerecht", dish, into "recht", right; "gezicht", face, into "zicht", view; "geboekt" into "boek", book)."""
-    stem_ = stemmer.stemWord(word)
+    """Snowball's stem, one word at a time (_SNOWBALL_LOCK). Dutch: a leading ge- that Snowball 3.x takes off is put
+    back. It is taken off so that a past participle meets its verb ("gemaakt" / "maak"), and that turns nouns into other
+    words ("gezin", family, into "zin", sense; "gerecht", dish, into "recht", right; "gezicht", face, into "zicht",
+    view; "geboekt" into "boek", book)."""
+    with _SNOWBALL_LOCK:
+        stem_ = stemmer.stemWord(word)
     if lang == "nl" and word.startswith("ge") and not stem_.startswith("ge") and len(word) > 4:
         return "ge" + stem_
     return stem_
@@ -687,7 +696,7 @@ def _keys(word: str, langs: tuple[str, ...], written: str = "", determined: bool
         keys |= _undotted(written, langs)  # a _NATIVE language in langs added these through _native_keys
     if "ar" in langs:
         if "ar" in _STEMMERS:
-            keys.add(fold(_STEMMERS["ar"].stemWord(word)))
+            keys.add(fold(_snowball(_STEMMERS["ar"], word, "ar")))
         match = _AR_CLITICS.match(word)
         cut = match.end() if match else 0
         if cut and len(word) - cut >= 3:
