@@ -1257,6 +1257,10 @@ class FactRetriever:
             return None
         return claim[0] + tuple(frozenset({f"entity {e}"}) for e in sorted(said)), claim[1]
 
+    def _both_claims(self, texts: tuple[str, str], linked: tuple[set, set], names: set) -> tuple:
+        """The claims of two texts without the words of each one's linked names, and of *names* (words) in either."""
+        return tuple(self._claim(text, words_ | names) for text, words_ in zip(texts, linked))
+
     def write_check(self, fact_id: int, limit: int = 3) -> dict:
         """Facts that look like a near-duplicate of fact *fact_id* or a possible conflict with it (advisory: the
         agent decides; nothing is changed). Candidates: facts sharing an entity, plus the keyword neighbours."""
@@ -1296,13 +1300,24 @@ class FactRetriever:
                 conflicts.append(entry)  # before duplicates: "budget is 500" / "budget is 600" is an update
             elif overlap >= 0.7 and own_claim[1] == other_claim[1]:
                 similar.append(entry)
-            elif shared and min(soft_overlap(own_claim[0], other_claim[0])) >= 0.3 * min(len(own_claim[0]), len(other_claim[0])):
+            elif shared and (alike := min(soft_overlap(own_claim[0], other_claim[0]))):
                 # A linked name only one of them has may be the claim: without it "Nina works at Vela" and "Nina works at
-                # Orin" are the same (#269 of the Hermes plugin). Such a name never matches the other side, so claims that
-                # share less than this without it stay under the threshold with it, and their texts are not read for names.
+                # Orin" are the same (#269 of the Hermes plugin).
                 differ = own_entities ^ other_entities
-                own_named = self._named_claim(own_claim, own_places, shared, differ)
-                other_named = self._named_claim(other_claim, self.store.entity_mentions(other["content"]), shared, differ)
+                # One that both texts mention is no difference, whichever of them the agent linked it to, nor is a shorter
+                # name inside a shared one, "John" in "John Smith": it is left out of both, as a name linked to both is.
+                texts, linked = (content, other["content"]), (own_words, other_words)
+                said = {e: set(words(entity_names.get(e, ""))) for e in differ & own_places.keys()}
+                # What is left never matches the other side, so claims that share less than this, were every name this text
+                # mentions left out, stay under the threshold, and the other text is not read for names.
+                if alike < 0.3 * min(len(claim) for claim, _ in (
+                        self._both_claims(texts, linked, set().union(*said.values())) if said else (own_claim, other_claim))):
+                    continue
+                places = self.store.entity_mentions(other["content"])
+                both = said.keys() & places.keys()
+                own, its = self._both_claims(texts, linked, set().union(*(said[e] for e in both))) if both else (own_claim, other_claim)
+                own_named = self._named_claim(own, own_places, shared, differ - both)
+                other_named = self._named_claim(its, places, shared, differ - both)
                 if own_named and other_named and self._conflicting(own_named, other_named) >= 0.3:
                     by_name.append(entry)
         by_overlap = lambda xs: sorted(xs, key=lambda e: e["word_overlap"], reverse=True)[:limit]  # noqa: E731

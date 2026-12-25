@@ -58,6 +58,8 @@ def _flagged(answer):
     # flagged before the fix too: a long name of its own on each side must not dilute what is alike
     ("Pat's router is an Acorn AX3 in the hallway.", ["Pat", "Acorn AX3"],
      "Pat's router is a Maple BE7 in the office.", ["Pat", "Maple BE7"]),
+    # a Chinese name is where it stands as a word: 和服 is not in 和服务员, before 张明
+    ("和服务员说张明买和服", ["张明", "和服"], "和服务员说张明买羽绒大衣", ["张明", "羽绒大衣"]),
 ])
 def test_another_value_given_as_an_entity_is_a_possible_conflict(tools, old, old_names, new, new_names):
     first = _add(tools, old, old_names)
@@ -90,10 +92,29 @@ def test_another_value_given_as_an_entity_is_a_possible_conflict(tools, old, old
      "Dental nurse Ann works at Marlow Dental.", ["Ann", "Marlow Dental"]),
     # names the agent linked that neither text mentions say nothing about the claim
     ("Nina likes tea.", ["Nina", "Kitchen"], "Nina likes green tea.", ["Nina", "Office"]),
+    # two names both texts mention, linked in one of them only: they are alike in both, and no reason to flag the rest
+    ("Nina sends Vela and Orin books.", ["Nina"], "Nina does not send Vela and Orin money.", ["Nina", "Vela", "Orin"]),
+    ("Nina sends Vela and Orin books.", ["Nina", "Vela", "Orin"], "Nina does not send Vela and Orin money.", ["Nina"]),
+    ("Nina visited Vela, Orin.", ["Nina"], "Nina called Vela, Orin.", ["Nina", "Vela", "Orin"]),
 ])
 def test_detail_and_other_topics_with_linked_names_are_not_conflicts(tools, old, old_names, new, new_names):
     _add(tools, old, old_names)
     assert _flagged(_add(tools, new, new_names)) == []
+
+
+def test_a_shorter_name_known_since_does_not_hide_the_conflict(tools):
+    """A second John is known by the time of the new fact: "John" is in "John Smith" of both, and says nothing of either."""
+    first = _add(tools, "John Smith works at Vela.", ["John Smith", "Vela"])
+    _add(tools, "John likes coffee.", ["John"])
+    assert _flagged(_add(tools, "John Smith works at Orin.", ["John Smith", "Orin"])) == [first["fact_id"]]
+
+
+@pytest.mark.parametrize("old, new", [("Tom อยู่กรุงเทพ (ทอม)", "Tom อยู่เชียงใหม่ (ทอม)"), ("ทอม (Tom) อยู่กรุงเทพ", "ทอม (Tom) อยู่เชียงใหม่")])
+def test_a_name_and_its_alias_in_one_text_count_where_the_first_stands(tools, old, new):
+    _add(tools, "Tom likes tea.", ["Tom"])
+    answer, is_error = tools.call("memory_entity", {"action": "alias", "name": "Tom", "other": "ทอม"})
+    first = _add(tools, old, ["Tom", "กรุงเทพ"])
+    assert first["fact_id"] in _flagged(_add(tools, new, ["Tom", "เชียงใหม่"]))
 
 
 def test_a_fact_that_calls_the_person_by_an_alias_is_compared(tools):
